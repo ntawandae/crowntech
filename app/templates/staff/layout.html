@@ -55,10 +55,18 @@
     <div class="side-group">Stock</div>
     {{ item(url_for('admin.admin_dashboard', view='products'), 'box', 'Products', nav_ep == 'admin.admin_dashboard' and nav_view == 'products') }}
     {{ item(url_for('admin.admin_dashboard', view='stock'), 'plus', 'Add stock', nav_ep == 'admin.admin_dashboard' and nav_view == 'stock') }}
-    {{ item(url_for('admin.admin_dashboard', view='requests'), 'inbox', 'Requests', nav_ep == 'admin.admin_dashboard' and nav_view in ('requests', 'defects')) }}
+    {{ item(url_for('admin.stock_requests_page'), 'inbox', 'Requests', nav_ep == 'admin.stock_requests_page' or (nav_ep == 'admin.admin_dashboard' and nav_view in ('requests', 'defects'))) }}
+    {{ item(url_for('admin.stock_audit'), 'clip', 'Stock audit', nav_ep == 'admin.stock_audit') }}
     <div class="side-group">Money &amp; people</div>
     {{ item(url_for('admin.admin_dashboard', view='expenses'), 'wallet', 'Expenses', nav_ep == 'admin.admin_dashboard' and nav_view == 'expenses') }}
     {{ item(url_for('admin.users'), 'users', 'Users', nav_ep == 'admin.users') }}
+    <div class="side-group">Staff pay</div>
+    {{ item(url_for('claims.review'), 'receipt', 'Commission claims', nav_ep.startswith('claims.'), staff_pending_claims) }}
+    {{ item(url_for('hr.review'), 'inbox', 'Content review', nav_ep == 'hr.review', staff_pending_content) }}
+    {{ item(url_for('hr.attendance'), 'clip', 'Attendance', nav_ep == 'hr.attendance') }}
+    {{ item(url_for('hr.scorecard'), 'chart', 'KPI scorecard', nav_ep.startswith('hr.scorecard')) }}
+    {{ item(url_for('hr.payroll_list'), 'wallet', 'Payroll', nav_ep.startswith('hr.payroll')) }}
+    {{ item(url_for('hr.settings'), 'users', 'Pay settings', nav_ep.startswith('hr.settings') or nav_ep.startswith('hr.holiday')) }}
     {{ item(url_for('admin.email_setup'), 'inbox', 'Email setup', nav_ep == 'admin.email_setup') }}
   {% else %}
     <div class="side-group">Till</div>
@@ -70,6 +78,8 @@
     <div class="side-group">Records</div>
     {{ item(url_for('cashier.daily_report'), 'chart', 'Daily report', nav_ep == 'cashier.daily_report') }}
     {{ item(url_for('cashier.my_requests'), 'inbox', 'My requests', nav_ep == 'cashier.my_requests') }}
+    {{ item(url_for('claims.mine'), 'wallet', 'My claims', nav_ep.startswith('claims.')) }}
+    {{ item(url_for('hr.me'), 'user', 'My work & pay', nav_ep == 'hr.me') }}
     <div class="side-group">Quick actions</div>
     {{ item(url_for('cashier.cashier_dashboard') ~ '#stock-request', 'plus', 'Stock request', false) }}
     {{ item(url_for('cashier.cashier_dashboard') ~ '#defect-request', 'box', 'Defect removal', false) }}
