@@ -16,6 +16,7 @@ from sqlalchemy.exc import IntegrityError
 from .. import db
 from ..models import ExtraIncome, Order, OrderItem, Payment, Product, Receipt, Sale, User
 
+from .stockledger import log_stock
 from ..utils.timeutil import zim_now  # noqa: E402  (same Zimbabwe-local convention as the till)
 _ORDER_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0/O/1/I
 
@@ -114,6 +115,7 @@ def create_order(cart, customer, delivery_method, payment_method, user=None, not
             if not taken:
                 raise OrderError(f"Sorry, {product.name.split('|')[0].strip()[:60]} just sold out "
                                  f"or doesn't have {qty} in stock.")
+            log_stock(product.id, -qty, "online_order", note=order.order_number)
             order.items.append(OrderItem(product_id=product.id, product_name=product.name,
                                          unit_price=product.price, quantity=qty))
         db.session.add(order)
@@ -134,6 +136,7 @@ def _release_stock(order):
         if item.product_id:
             Product.query.filter_by(id=item.product_id).update(
                 {Product.quantity: Product.quantity + item.quantity}, synchronize_session=False)
+            log_stock(item.product_id, item.quantity, "online_order_release", note=order.order_number)
     order.stock_held = False
 
 
@@ -203,6 +206,8 @@ def mark_paid(order, method, reference=None, note=None):
             ok = (Product.query
                   .filter(Product.id == item.product_id, Product.quantity >= item.quantity)
                   .update({Product.quantity: Product.quantity - item.quantity}, synchronize_session=False))
+            if ok:
+                log_stock(item.product_id, -item.quantity, "online_order", note=order.order_number)
             if not ok:
                 db.session.rollback()
                 order.staff_note = ((order.staff_note + " | ") if order.staff_note else "") + \

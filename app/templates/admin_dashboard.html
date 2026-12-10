@@ -17,7 +17,7 @@
 <div id="overview" class="tab-content {% if view == 'overview' or view == 'dashboard' or not view %}active{% endif %}">
     {% if report_page %}
     <div class="page-head">
-        <div><h1>Business overview</h1><p>{{ 'Month of' if range_type == 'monthly' else 'Report for' }} {{ title_date or 'today' }}</p></div>
+        <div><h1>Business overview</h1><p>{{ {'monthly': 'Month of', 'quarterly': 'Quarter:', 'yearly': 'Year'}.get(range_type, 'Report for') }} {{ title_date or 'today' }}</p></div>
     </div>
 
     {% if current_user.role == 'admin' %}
@@ -27,8 +27,16 @@
         <select name="range_type" id="range_type" aria-label="Report type">
             <option value="daily" {% if range_type == 'daily' or not range_type %}selected{% endif %}>Daily</option>
             <option value="monthly" {% if range_type == 'monthly' %}selected{% endif %}>Monthly</option>
+            <option value="quarterly" {% if range_type == 'quarterly' %}selected{% endif %}>Quarterly</option>
+            <option value="yearly" {% if range_type == 'yearly' %}selected{% endif %}>Yearly</option>
         </select>
-        <input type="date" id="selected_date" name="selected_date" value="{{ selected_date or '' }}" min="2020-01-01" max="2030-12-31" aria-label="{{ 'Month' if range_type == 'monthly' else 'Date' }}">
+        <input type="date" id="selected_date" name="selected_date" value="{{ selected_date or '' }}" min="2020-01-01" max="2030-12-31" aria-label="Date">
+        <select name="quarter" id="pick_quarter" aria-label="Quarter" style="display:none" disabled>
+            {% for q in (1, 2, 3, 4) %}<option value="{{ q }}" {% if q == pick_quarter %}selected{% endif %}>Q{{ q }}</option>{% endfor %}
+        </select>
+        <select name="year" id="pick_year" aria-label="Year" style="display:none" disabled>
+            {% for y in range(this_year + 1, 2019, -1) %}<option value="{{ y }}" {% if y == pick_year %}selected{% endif %}>{{ y }}</option>{% endfor %}
+        </select>
         <div class="ov-btns">
             <button type="submit" class="btn-xs">View</button>
             <button type="submit" name="action" value="export_pdf" class="btn-xs btn-success">PDF</button>
@@ -51,14 +59,47 @@
     <!-- Charts -->
     <div class="chart-grid">
         <div class="card chart-card">
-            <div class="card-header">{{ 'Daily ' if range_type == 'monthly' else '' }}Sales, expenses and income</div>
+            <div class="card-header">{{ {'monthly': 'Daily ', 'quarterly': 'Monthly ', 'yearly': 'Monthly '}.get(range_type, '') }}Sales, expenses and income</div>
             <div class="card-body"><div class="chart-box"><canvas id="salesChart"></canvas></div></div>
         </div>
         <div class="card chart-card">
-            <div class="card-header">{{ 'Daily ' if range_type == 'monthly' else '' }}Net profit</div>
+            <div class="card-header">{{ {'monthly': 'Daily ', 'quarterly': 'Monthly ', 'yearly': 'Monthly '}.get(range_type, '') }}Net profit</div>
             <div class="card-body"><div class="chart-box"><canvas id="profitChart"></canvas></div></div>
         </div>
     </div>
+
+    {% if breakdown %}
+    <div class="card mb-4">
+        <div class="card-header">Month by month</div>
+        <div class="card-body">
+            <div class="table-responsive">
+                <table class="table table-striped">
+                    <thead><tr><th>Month</th><th>Sales</th><th>Extra income</th><th>Expenses</th><th>Profit on sales</th><th>Net cash flow</th></tr></thead>
+                    <tbody>
+                    {% for m in breakdown %}
+                        <tr>
+                            <td>{{ m.label }}</td>
+                            <td>${{ "%.2f"|format(m.sales) }}</td>
+                            <td>${{ "%.2f"|format(m.income) }}</td>
+                            <td>${{ "%.2f"|format(m.expenses) }}</td>
+                            <td>${{ "%.2f"|format(m.profit) }}</td>
+                            <td><strong>${{ "%.2f"|format(m.net_cash) }}</strong></td>
+                        </tr>
+                    {% endfor %}
+                        <tr>
+                            <td><strong>Total</strong></td>
+                            <td><strong>${{ "%.2f"|format(total_sales) }}</strong></td>
+                            <td><strong>${{ "%.2f"|format(total_income) }}</strong></td>
+                            <td><strong>${{ "%.2f"|format(total_expenses) }}</strong></td>
+                            <td><strong>${{ "%.2f"|format(total_profit) }}</strong></td>
+                            <td><strong>${{ "%.2f"|format(net_cash_flow) }}</strong></td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+    {% endif %}
 
     <!-- SALES TABLE -->
     <div class="card mb-4">
@@ -571,6 +612,25 @@ document.addEventListener('DOMContentLoaded', function() {
             });
         });
     }
+
+    // === Report type picker: date for daily/monthly, quarter + year for quarterly, year for yearly ===
+    (function () {
+        const type = document.getElementById('range_type');
+        if (!type) return;
+        const date = document.getElementById('selected_date');
+        const quarter = document.getElementById('pick_quarter');
+        const year = document.getElementById('pick_year');
+        function sync() {
+            const t = type.value;
+            const useDate = (t === 'daily' || t === 'monthly');
+            date.style.display = useDate ? '' : 'none'; date.disabled = !useDate;
+            quarter.style.display = (t === 'quarterly') ? '' : 'none'; quarter.disabled = (t !== 'quarterly');
+            const showYear = (t === 'quarterly' || t === 'yearly');
+            year.style.display = showYear ? '' : 'none'; year.disabled = !showYear;
+        }
+        type.addEventListener('change', sync);
+        sync();
+    })();
 
     // === Date Validation ===
     document.querySelectorAll('input[type="date"]').forEach(input => {

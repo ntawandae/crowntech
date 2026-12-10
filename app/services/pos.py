@@ -261,6 +261,10 @@ def complete_sale(lines, user, pricing, customer=None, delivery_address=None, qu
         db.session.add(receipt)
         db.session.flush()
 
+        from .stockledger import log_stock
+        for ln in lines:
+            log_stock(ln["product"].id, -int(ln["qty"]), "sale", note=number, user_id=user.id, timestamp=ts)
+
         # 3. one Sale row per line, carrying its share of the discount (so profit is true profit)
         gross = [D(ln["price"]) * ln["qty"] for ln in lines]
         shares = allocate_discount(gross, pricing["discount"])

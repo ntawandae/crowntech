@@ -1,0 +1,176 @@
+{% extends "staff/layout.html" %}
+{% block title %}Stock requests{% endblock %}
+{% block head_pre %}
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+{% endblock %}
+{% block content %}
+{% macro pager(p, param) %}
+  {% if p.pages > 1 %}
+  <ul class="pagination">
+    {% if p.has_prev %}<li><a href="{{ url_for('admin.stock_requests_page', **dict(qs, **{param: p.prev_num})) }}">Previous</a></li>{% endif %}
+    <li><span>Page {{ p.page }} of {{ p.pages }}</span></li>
+    {% if p.has_next %}<li><a href="{{ url_for('admin.stock_requests_page', **dict(qs, **{param: p.next_num})) }}">Next</a></li>{% endif %}
+  </ul>
+  {% endif %}
+{% endmacro %}
+
+{% macro table(p) %}
+<div class="table-responsive">
+  <table class="table table-striped">
+    <thead><tr><th>Product</th><th>Qty</th><th>Reason</th><th>By</th><th>Status</th><th>Requested</th><th>Manage</th></tr></thead>
+    <tbody>
+    {% for req in p.items %}
+      <tr>
+        <td>{{ req.product.name if req.product else 'Deleted product' }}</td>
+        <td><strong>{{ '-' if req.action == 'deduct' else '+' }}{{ req.quantity }}</strong></td>
+        <td>{{ req.reason or '-' }}</td>
+        <td>{{ users.get(req.requested_by, '-') }}</td>
+        <td><span class="badge {{ 'badge-ok' if req.status == 'approved' else ('badge-bad' if req.status == 'rejected' else 'badge-warn') }}">{{ req.status|capitalize }}</span></td>
+        <td>{{ req.timestamp.strftime('%d %b %Y %H:%M') }}</td>
+        <td>
+          {% if req.status == 'pending' %}
+          <form method="POST" action="{{ url_for('admin.approve_stock_request', request_id=req.id) }}" style="display:inline" onsubmit="return confirm('Approve this request?')">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+            <button type="submit" class="btn-xs btn-success">Approve</button>
+          </form>
+          <form method="POST" action="{{ url_for('admin.reject_stock_request', request_id=req.id) }}" style="display:inline" onsubmit="return confirm('Reject this request?')">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+            <button type="submit" class="btn-xs danger-btn">Reject</button>
+          </form>
+          {% else %}-{% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7">No stock requests match these filters.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{{ pager(p, 'page_add') }}
+{% endmacro %}
+
+{% macro defect_table(p) %}
+<div class="table-responsive">
+  <table class="table table-striped">
+    <thead><tr><th>Product</th><th>Qty</th><th>Reason</th><th>By</th><th>Status</th><th>Requested</th><th>Manage</th></tr></thead>
+    <tbody>
+    {% for d in p.items %}
+      <tr>
+        <td>{{ d.product.name if d.product else 'Deleted product' }}</td>
+        <td><strong>-{{ d.quantity }}</strong></td>
+        <td>{{ d.reason or '-' }}</td>
+        <td>{{ users.get(d.submitted_by, '-') }}</td>
+        <td><span class="badge {{ 'badge-ok' if d.status == 'Approved' else ('badge-bad' if d.status == 'Rejected' else ('badge-info' if d.status == 'Returned' else 'badge-warn')) }}">{{ d.status }}</span></td>
+        <td>{{ d.timestamp.strftime('%d %b %Y %H:%M') }}</td>
+        <td>
+          {% if d.status == 'Pending' %}
+          <form method="POST" action="{{ url_for('admin.approve_defect', request_id=d.id) }}" style="display:inline" onsubmit="return confirm('Approve this defect? The stock will be removed.')">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+            <button type="submit" class="btn-xs btn-success">Approve</button>
+          </form>
+          <form method="POST" action="{{ url_for('admin.reject_defect', request_id=d.id) }}" style="display:inline" onsubmit="return confirm('Reject this defect?')">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+            <button type="submit" class="btn-xs danger-btn">Reject</button>
+          </form>
+          {% elif d.status == 'Approved' %}
+          <form method="POST" action="{{ url_for('admin.return_defect', request_id=d.id) }}" style="display:inline" onsubmit="return confirm('Return this defect to stock?')">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+            <button type="submit" class="btn-xs">Return to stock</button>
+          </form>
+          {% else %}-{% endif %}
+        </td>
+      </tr>
+    {% else %}
+      <tr><td colspan="7">No defect requests match these filters.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{{ pager(p, 'page_rem') }}
+{% endmacro %}
+
+<div class="page-head">
+  <div>
+    <h1>Stock requests</h1>
+    <p>
+      {% if start %}{{ start.strftime('%d %b %Y') }} to {{ end.strftime('%d %b %Y') }}{% else %}All time{% endif %}
+    </p>
+  </div>
+</div>
+
+<form method="GET" action="{{ url_for('admin.stock_requests_page') }}" class="ov-filters" id="reqFilters">
+  <select name="period" id="period" aria-label="Period">
+    <option value="today" {{ 'selected' if period == 'today' }}>Today</option>
+    <option value="7d" {{ 'selected' if period == '7d' }}>Last 7 days</option>
+    <option value="30d" {{ 'selected' if period == '30d' }}>Last 30 days</option>
+    <option value="quarter" {{ 'selected' if period == 'quarter' }}>This quarter</option>
+    <option value="year" {{ 'selected' if period == 'year' }}>This year</option>
+    <option value="all" {{ 'selected' if period == 'all' }}>All time</option>
+    <option value="custom" {{ 'selected' if period == 'custom' }}>Custom dates</option>
+  </select>
+  <span id="customDates" style="display:{{ 'inline-flex' if period == 'custom' else 'none' }};gap:6px;align-items:center">
+    <input type="date" name="start" value="{{ start.isoformat() if start and period == 'custom' else '' }}" aria-label="From">
+    <span>to</span>
+    <input type="date" name="end" value="{{ end.isoformat() if end and period == 'custom' else '' }}" aria-label="To">
+  </span>
+  <select name="status" aria-label="Status">
+    <option value="all" {{ 'selected' if status == 'all' }}>Any status</option>
+    <option value="pending" {{ 'selected' if status == 'pending' }}>Pending</option>
+    <option value="approved" {{ 'selected' if status == 'approved' }}>Approved</option>
+    <option value="rejected" {{ 'selected' if status == 'rejected' }}>Rejected</option>
+    <option value="returned" {{ 'selected' if status == 'returned' }}>Returned (defects)</option>
+  </select>
+  <input type="text" name="q" value="{{ q }}" placeholder="Product or reason" aria-label="Search" style="height:36px;min-width:160px">
+  <div class="ov-btns"><button type="submit" class="btn-xs">Apply</button></div>
+</form>
+
+{% if pending_outside %}
+<div class="flash-message warning" style="margin-bottom:14px">
+  {{ pending_outside }} pending request{{ 's' if pending_outside != 1 }} fall outside these filters.
+  <a href="{{ url_for('admin.stock_requests_page', period='all', status='pending') }}">Show all pending</a>
+</div>
+{% endif %}
+
+<div class="kpis">
+  <div class="kpi kpi-green"><small>Units added (approved)</small><strong>+{{ totals.added }}</strong></div>
+  <div class="kpi kpi-red"><small>Units removed as defects</small><strong>-{{ totals.removed }}</strong></div>
+  <div class="kpi kpi-teal"><small>Defects returned to stock</small><strong>+{{ totals.returned }}</strong></div>
+  <div class="kpi kpi-blue {{ 'neg' if totals.net < 0 }}"><small>Net change</small><strong>{{ '%+d'|format(totals.net) }}</strong></div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header">Items added or removed through requests</div>
+  <div class="card-body">
+    <div class="table-responsive">
+      <table class="table table-striped">
+        <thead><tr><th>Product</th><th>Added</th><th>Removed (defects)</th><th>Returned</th><th>Net</th></tr></thead>
+        <tbody>
+        {% for m in movement %}
+          <tr><td>{{ m.name }}</td><td>+{{ m.added }}</td><td>-{{ m.removed }}</td><td>+{{ m.returned }}</td><td><strong>{{ '%+d'|format(m.net) }}</strong></td></tr>
+        {% else %}
+          <tr><td colspan="5">No approved requests in this period.</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <small style="color:var(--steel)">Counts approved requests only, by the date they were requested.</small>
+  </div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header">Add stock requests <span class="badge badge-ok">{{ adds.total }}</span></div>
+  <div class="card-body">{{ table(adds) }}</div>
+</div>
+
+<div class="card mb-4">
+  <div class="card-header">Defect requests (stock removal) <span class="badge badge-bad">{{ defects.total }}</span></div>
+  <div class="card-body">{{ defect_table(defects) }}</div>
+</div>
+
+<script>
+  (function () {
+    var sel = document.getElementById('period'), box = document.getElementById('customDates');
+    sel.addEventListener('change', function () { box.style.display = sel.value === 'custom' ? 'inline-flex' : 'none'; });
+  })();
+</script>
+{% endblock %}

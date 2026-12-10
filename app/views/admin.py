@@ -19,10 +19,11 @@ from .. import login_manager
 from ..services import documents, pos, quotes
 from ..security import safe_next
 from ..services import photos as photo_svc
+from ..services.stockledger import log_stock, stock_levels, day_movements, ledger_start, SOURCE_LABELS
 from ..services import storage as cloud
 from ..services.pos import PricingError, SaleError
 from ..utils.receipts import receipt_items, receipt_pdf, render_pdf, static_link_callback, quotation_pdf, catalog_pdf, stock_list_pdf
-from ..utils.timeutil import day_range, zim_now, zim_today
+from ..utils.timeutil import day_range, parse_day, zim_now, zim_today
 
 # ----------------------------------------------------------------------
 # TIMEZONE HELPER – Zimbabwe (UTC+2, no DST)
@@ -38,57 +39,80 @@ def get_utc_range_for_zim_date(zim_date: date):
 # ----------------------------------------------------------------------
 # Backfill & Balance Correction – Uses Zimbabwe day ranges
 # ----------------------------------------------------------------------
+def _daily_totals(model, amount_col, first_day, last_day):
+    """{date: SUM(amount)} for every day in [first_day, last_day] in ONE grouped query.
+    Stored times are Zimbabwe local time, so grouping by the stored date matches day_range()."""
+    start, _ = day_range(first_day)
+    _, end = day_range(last_day)
+    day_col = func.date(model.timestamp)
+    rows = (db.session.query(day_col, func.sum(amount_col))
+            .filter(model.timestamp.between(start, end))
+            .group_by(day_col).all())
+    out = {}
+    for d, total in rows:
+        if isinstance(d, str):
+            d = date.fromisoformat(d[:10])
+        elif isinstance(d, datetime):
+            d = d.date()
+        out[d] = float(total or 0.0)
+    return out
+
+
 def backfill_balances_until_today():
-    """Recompute and correct DailyCashBalance records up to today using Zimbabwe business days."""
+    """Recompute and correct DailyCashBalance records up to today (Zimbabwe business days).
+
+    Uses 3 grouped queries for the whole history (previously 3 queries PER DAY on every
+    dashboard load, which got slower daily and could exceed the gunicorn worker timeout),
+    and commits once at the end."""
     today = zim_now().date()
     all_balances = DailyCashBalance.query.order_by(DailyCashBalance.date.asc()).all()
 
     if not all_balances:
-        first = DailyCashBalance(date=today, opening_balance=0.0, closing_balance=0.0, updated_at=zim_now())
-        db.session.add(first)
+        db.session.add(DailyCashBalance(date=today, opening_balance=0.0, closing_balance=0.0, updated_at=zim_now()))
         db.session.commit()
         logger.info(f"Initialized first balance for {today}")
         return
 
+    def _as_date(v):
+        return v.date() if isinstance(v, datetime) else v
+
+    first_day = _as_date(all_balances[0].date)
+    last_day = max(today, _as_date(all_balances[-1].date))
+
+    sales = _daily_totals(Sale, Sale.total_price, first_day, last_day)
+    income = _daily_totals(ExtraIncome, ExtraIncome.amount, first_day, last_day)
+    expenses = _daily_totals(Expense, Expense.amount, first_day, last_day)
+
     prev_closing = 0.0
+    changed = 0
     for balance in all_balances:
-        day = balance.date if isinstance(balance.date, date) else balance.date.date()
-        start_utc, end_utc = get_utc_range_for_zim_date(day)
-
-        total_sales   = db.session.query(func.sum(Sale.total_price))  .filter(Sale.timestamp.between(start_utc, end_utc)).scalar() or 0.0
-        total_income  = db.session.query(func.sum(ExtraIncome.amount)).filter(ExtraIncome.timestamp.between(start_utc, end_utc)).scalar() or 0.0
-        total_expenses = db.session.query(func.sum(Expense.amount))   .filter(Expense.timestamp.between(start_utc, end_utc)).scalar() or 0.0
-
-        net_cash_flow = total_sales + total_income - total_expenses
+        day = _as_date(balance.date)
+        net = sales.get(day, 0.0) + income.get(day, 0.0) - expenses.get(day, 0.0)
         expected_opening = prev_closing
-        expected_closing = expected_opening + net_cash_flow
+        expected_closing = expected_opening + net
 
         if abs(balance.opening_balance - expected_opening) > 0.01 or abs(balance.closing_balance - expected_closing) > 0.01:
             balance.opening_balance = round(expected_opening, 2)
             balance.closing_balance = round(expected_closing, 2)
             balance.updated_at = zim_now()
-            db.session.commit()
+            changed += 1
             logger.info(f"Corrected {day}: Open={expected_opening:.2f}, Close={expected_closing:.2f}")
-
         prev_closing = balance.closing_balance
 
-    # Backfill missing future days
-    last_date = all_balances[-1].date if all_balances else today
-    if isinstance(last_date, datetime):
-        last_date = last_date.date()
-    current_date = last_date + timedelta(days=1)
+    # Backfill missing days up to today
+    current_date = _as_date(all_balances[-1].date) + timedelta(days=1)
     while current_date <= today:
-        new_balance = DailyCashBalance(
-            date=current_date,
-            opening_balance=round(prev_closing, 2),
-            closing_balance=round(prev_closing, 2),
-            updated_at=zim_now()
-        )
-        db.session.add(new_balance)
-        db.session.commit()
-        prev_closing = new_balance.closing_balance
-        logger.info(f"Backfilled {current_date}: Opening/Closing={prev_closing:.2f}")
+        net = sales.get(current_date, 0.0) + income.get(current_date, 0.0) - expenses.get(current_date, 0.0)
+        closing = round(prev_closing + net, 2)
+        db.session.add(DailyCashBalance(date=current_date, opening_balance=round(prev_closing, 2),
+                                        closing_balance=closing, updated_at=zim_now()))
+        prev_closing = closing
+        changed += 1
+        logger.info(f"Backfilled {current_date}: Opening={prev_closing - net:.2f}, Closing={closing:.2f}")
         current_date += timedelta(days=1)
+
+    if changed:
+        db.session.commit()
 
 # ----------------------------------------------------------------------
 # Blueprint + logger
@@ -105,7 +129,8 @@ logger.addHandler(handler)
 # ----------------------------------------------------------------------
 from ..models import (
     db, Product, Sale, Expense, DefectRequests, StockRequest, User, UserProfile,
-    Quotation, QuotationItem, Receipt, ExtraIncome, DailyCashBalance, SaleReversal, ProductImage
+    Quotation, QuotationItem, Receipt, ExtraIncome, DailyCashBalance, SaleReversal, ProductImage,
+    StockMovement
 )
 from app.utils.pdf_generator import generate_quotation_number, generate_pdf
 
@@ -169,11 +194,16 @@ def admin_dashboard():
     if current_user.role != "admin":
         return redirect(url_for("auth.login"))
 
+    if request.method == "GET" and request.args.get("view") in ("requests", "defects"):
+        return redirect(url_for("admin.stock_requests_page"))
+
     backfill_balances_until_today()
 
     view = request.form.get("view", request.args.get("view", "overview"))
     selected_date_str = request.form.get("selected_date", request.args.get("selected_date", zim_now().strftime('%Y-%m-%d')))
-    range_type = request.form.get("range_type", request.args.get("range_type", "daily"))  # NEW: daily or monthly
+    range_type = request.form.get("range_type", request.args.get("range_type", "daily"))  # daily / monthly / quarterly / yearly
+    if range_type not in ("daily", "monthly", "quarterly", "yearly"):
+        range_type = "daily"
 
     try:
         base_date = datetime.strptime(selected_date_str, "%Y-%m-%d").date()
@@ -181,16 +211,30 @@ def admin_dashboard():
         base_date = zim_now().date()
         flash("Invalid date format, defaulting to today.", "warning")
 
+    # Quarterly / yearly pickers send a year (and quarter) instead of a date
+    pick_year = request.values.get("year", type=int)
+    pick_quarter = request.values.get("quarter", type=int)
+    if range_type in ("quarterly", "yearly") and pick_year and 2000 <= pick_year <= 2100:
+        q = pick_quarter if pick_quarter in (1, 2, 3, 4) else ((base_date.month - 1) // 3 + 1)
+        base_date = date(pick_year, 3 * (q - 1) + 1 if range_type == "quarterly" else 1, 1)
+
     # Determine date range based on view type
     if range_type == "monthly":
-        # First day of the month
         start_date = date(base_date.year, base_date.month, 1)
-        # Last day of the month
-        if base_date.month == 12:
-            end_date = date(base_date.year + 1, 1, 1) - timedelta(days=1)
-        else:
-            end_date = date(base_date.year, base_date.month + 1, 1) - timedelta(days=1)
+        end_date = (date(base_date.year + 1, 1, 1) if base_date.month == 12
+                    else date(base_date.year, base_date.month + 1, 1)) - timedelta(days=1)
         title_date = start_date.strftime("%B %Y")  # e.g., "February 2026"
+    elif range_type == "quarterly":
+        quarter = (base_date.month - 1) // 3 + 1
+        first_month = 3 * (quarter - 1) + 1
+        start_date = date(base_date.year, first_month, 1)
+        end_date = (date(base_date.year + 1, 1, 1) if first_month == 10
+                    else date(base_date.year, first_month + 3, 1)) - timedelta(days=1)
+        title_date = f"Q{quarter} {base_date.year} ({start_date.strftime('%b')} - {end_date.strftime('%b')})"
+    elif range_type == "yearly":
+        start_date = date(base_date.year, 1, 1)
+        end_date = date(base_date.year, 12, 31)
+        title_date = str(base_date.year)
     else:
         start_date = base_date
         end_date = base_date
@@ -240,35 +284,45 @@ def admin_dashboard():
     expenses = Expense.query.filter(Expense.timestamp.between(start_utc, end_utc)).order_by(Expense.timestamp.desc()).paginate(page=page, per_page=per_page, error_out=False)
     incomes = ExtraIncome.query.filter(ExtraIncome.timestamp.between(start_utc, end_utc)).order_by(ExtraIncome.timestamp.desc()).paginate(page=page, per_page=per_page, error_out=False)
 
-    # Stock/defect requests – same cutoff logic, but full period
-    cutoff_date = zim_now() - timedelta(days=3)  # longer for monthly
+    # Stock/defect requests: everything raised in the chosen period, plus anything still pending
     stock_requests = StockRequest.query.filter(
-        (StockRequest.status == 'pending') | (StockRequest.timestamp >= cutoff_date)
+        (StockRequest.status == 'pending') | (StockRequest.timestamp.between(start_utc, end_utc))
     ).order_by(StockRequest.timestamp.desc()).paginate(page=page, per_page=per_page, error_out=False)
     defect_requests = DefectRequests.query.filter(
-        (DefectRequests.status == 'Pending') | (DefectRequests.timestamp >= cutoff_date)
+        (DefectRequests.status == 'Pending') | (DefectRequests.timestamp.between(start_utc, end_utc))
     ).order_by(DefectRequests.timestamp.desc()).paginate(page=page, per_page=per_page, error_out=False)
 
-    # Monthly chart: daily totals instead of hourly
-    labels, sales_data, expenses_data, income_data, profit_data = [], [], [], [], []
+    # Chart / breakdown: one bar per day (daily, monthly) or per month (quarterly, yearly).
+    # Four grouped queries cover the whole period, however long it is.
+    d_sales = _daily_totals(Sale, Sale.total_price, start_date, end_date)
+    d_income = _daily_totals(ExtraIncome, ExtraIncome.amount, start_date, end_date)
+    d_expenses = _daily_totals(Expense, Expense.amount, start_date, end_date)
+    d_profit = _daily_totals(Sale, Sale.profit, start_date, end_date)
+
+    by_month = range_type in ("quarterly", "yearly")
+    buckets = {}  # key -> [label, sales, expenses, income, profit]
     current = start_date
     while current <= end_date:
-        day_start, day_end = get_utc_range_for_zim_date(current)
-        day_sales = db.session.query(func.sum(Sale.total_price))\
-            .filter(Sale.timestamp.between(day_start, day_end)).scalar() or 0.0
-        day_income = db.session.query(func.sum(ExtraIncome.amount))\
-            .filter(ExtraIncome.timestamp.between(day_start, day_end)).scalar() or 0.0
-        day_expenses = db.session.query(func.sum(Expense.amount))\
-            .filter(Expense.timestamp.between(day_start, day_end)).scalar() or 0.0
-        day_profit = db.session.query(func.sum(Sale.profit))\
-            .filter(Sale.timestamp.between(day_start, day_end)).scalar() or 0.0
-
-        labels.append(current.strftime("%d"))
-        sales_data.append(round(day_sales, 2))
-        expenses_data.append(round(day_expenses, 2))
-        income_data.append(round(day_income, 2))
-        profit_data.append(round(day_profit, 2))
+        key = (current.year, current.month) if by_month else current
+        label = current.strftime("%b") if by_month else current.strftime("%d")
+        row = buckets.setdefault(key, [label, 0.0, 0.0, 0.0, 0.0])
+        row[1] += d_sales.get(current, 0.0)
+        row[2] += d_expenses.get(current, 0.0)
+        row[3] += d_income.get(current, 0.0)
+        row[4] += d_profit.get(current, 0.0)
         current += timedelta(days=1)
+
+    labels = [r[0] for r in buckets.values()]
+    sales_data = [round(r[1], 2) for r in buckets.values()]
+    expenses_data = [round(r[2], 2) for r in buckets.values()]
+    income_data = [round(r[3], 2) for r in buckets.values()]
+    profit_data = [round(r[4], 2) for r in buckets.values()]
+    breakdown = []
+    if by_month:
+        for (label, sv, ev, iv, pv) in buckets.values():
+            breakdown.append({"label": label, "sales": round(sv, 2), "income": round(iv, 2),
+                              "expenses": round(ev, 2), "profit": round(pv, 2),
+                              "net_cash": round(sv + iv - ev, 2)})
 
     # PDF Export – update to monthly if needed
     if request.method == "POST" and request.form.get("action") == "export_pdf":
@@ -340,6 +394,10 @@ def admin_dashboard():
         expenses_data=expenses_data,
         income_data=income_data,
         profit_data=profit_data,
+        breakdown=breakdown,
+        pick_year=start_date.year,
+        pick_quarter=(start_date.month - 1) // 3 + 1,
+        this_year=zim_now().year,
         report_page=True
     )
 @admin_bp.route("/backfill_balances", methods=["GET"])
@@ -381,6 +439,7 @@ def add_stock():
             product = Product.query.get(product_id)
             if product and quantity > 0:
                 product.quantity += quantity
+                log_stock(product.id, quantity, "stock_added", user_id=current_user.id)
                 db.session.commit()
                 flash(f"{quantity} added to {product.name}.", "success")
             else:
@@ -420,6 +479,8 @@ def add_stock():
                 image_filename=filename
             )
             db.session.add(new_product)
+            db.session.flush()
+            log_stock(new_product.id, quantity, "new_product", user_id=current_user.id)
             db.session.commit()
             flash(f"New product '{name}' added with {quantity} in stock.", "success")
             more = [f for f in request.files.getlist('more_images') if f and f.filename]
@@ -676,10 +737,13 @@ def edit_product(product_id):
         return jsonify({'success': False, 'message': "Please provide valid product details."}), 400
 
     try:
+        old_qty = int(product.quantity or 0)
         product.name = name
         product.price = price
         product.cost_price = cost_price
         product.quantity = quantity
+        if quantity != old_qty:
+            log_stock(product.id, quantity - old_qty, "manual_edit", user_id=current_user.id)
         db.session.commit()
         return jsonify({
             'success': True,
@@ -731,6 +795,166 @@ def record_expense():
     flash("Expense recorded.", "success")
     return redirect(url_for('admin.admin_dashboard', view='expenses'))
 
+def _quarter_bounds(day):
+    q = (day.month - 1) // 3
+    start = date(day.year, 3 * q + 1, 1)
+    end = (date(day.year + 1, 1, 1) if q == 3 else date(day.year, 3 * q + 4, 1)) - timedelta(days=1)
+    return start, end
+
+
+@admin_bp.route('/stock-requests')
+@login_required
+def stock_requests_page():
+    """
+    Requests from cashiers, in two groups: stock ADDED (stock requests) and stock REMOVED
+    (defect requests), with a date range so long periods can be pulled.
+    """
+    if current_user.role != 'admin':
+        abort(403)
+
+    today = zim_today()
+    period = request.args.get('period', '30d')
+    start_d = end_d = None
+    if period == 'today':
+        start_d = end_d = today
+    elif period == '7d':
+        start_d, end_d = today - timedelta(days=6), today
+    elif period == '30d':
+        start_d, end_d = today - timedelta(days=29), today
+    elif period == 'quarter':
+        start_d, end_d = _quarter_bounds(today)
+    elif period == 'year':
+        start_d, end_d = date(today.year, 1, 1), date(today.year, 12, 31)
+    elif period == 'custom':
+        start_d = parse_day(request.args.get('start'), today - timedelta(days=29))
+        end_d = parse_day(request.args.get('end'), today)
+        if start_d > end_d:
+            start_d, end_d = end_d, start_d
+    else:  # 'all'
+        period = 'all'
+
+    status = request.args.get('status', 'all')
+    if status not in ('all', 'pending', 'approved', 'rejected', 'returned'):
+        status = 'all'
+    text = (request.args.get('q') or '').strip()
+    lo = day_range(start_d)[0] if start_d else None
+    hi = day_range(end_d)[1] if end_d else None
+
+    def scoped(query, model, with_status=True):
+        query = query.outerjoin(Product, Product.id == model.product_id)
+        if start_d:
+            query = query.filter(model.timestamp.between(lo, hi))
+        if with_status and status != 'all':
+            query = query.filter(func.lower(model.status) == status)
+        if text:
+            like = f"%{text.lower()}%"
+            query = query.filter(func.lower(Product.name).like(like) | func.lower(func.coalesce(model.reason, '')).like(like))
+        return query
+
+    per_page = 50
+    page_add = request.args.get('page_add', 1, type=int)
+    page_rem = request.args.get('page_rem', 1, type=int)
+    adds = scoped(StockRequest.query, StockRequest).order_by(
+        StockRequest.timestamp.desc()).paginate(page=page_add, per_page=per_page, error_out=False)
+    defects = scoped(DefectRequests.query, DefectRequests).order_by(
+        DefectRequests.timestamp.desc()).paginate(page=page_rem, per_page=per_page, error_out=False)
+
+    # what actually moved in the period, per product (approved requests only)
+    names = {pid: n for pid, n in db.session.query(Product.id, Product.name)}
+    moved = {}
+
+    def bucket(pid):
+        return moved.setdefault(pid, {'name': names.get(pid, 'Deleted product'), 'added': 0, 'removed': 0, 'returned': 0})
+
+    for pid, action, qty in (scoped(db.session.query(StockRequest.product_id, StockRequest.action,
+                                                     func.sum(StockRequest.quantity)), StockRequest, with_status=False)
+                             .filter(func.lower(StockRequest.status) == 'approved')
+                             .group_by(StockRequest.product_id, StockRequest.action)):
+        bucket(pid)['removed' if action == 'deduct' else 'added'] += int(qty or 0)
+    for pid, st, qty in (scoped(db.session.query(DefectRequests.product_id, DefectRequests.status,
+                                                 func.sum(DefectRequests.quantity)), DefectRequests, with_status=False)
+                         .filter(DefectRequests.status.in_(['Approved', 'Returned']))
+                         .group_by(DefectRequests.product_id, DefectRequests.status)):
+        b = bucket(pid)
+        b['removed'] += int(qty or 0)          # a returned defect was removed first
+        if st == 'Returned':
+            b['returned'] += int(qty or 0)
+    movement = sorted(moved.values(), key=lambda m: m['name'].lower())
+    for m in movement:
+        m['net'] = m['added'] - m['removed'] + m['returned']
+    totals = {k: sum(m[k] for m in movement) for k in ('added', 'removed', 'returned')}
+    totals['net'] = totals['added'] - totals['removed'] + totals['returned']
+
+    pending_all = (StockRequest.query.filter_by(status='pending').count()
+                   + DefectRequests.query.filter_by(status='Pending').count())
+    pending_shown = (scoped(db.session.query(func.count(StockRequest.id)), StockRequest, with_status=False)
+                     .filter(StockRequest.status == 'pending').scalar() or 0) + \
+                    (scoped(db.session.query(func.count(DefectRequests.id)), DefectRequests, with_status=False)
+                     .filter(DefectRequests.status == 'Pending').scalar() or 0)
+    users = {u.id: (u.full_name or u.username) for u in User.query.filter(User.role.in_(['cashier', 'admin'])).all()}
+
+    qs = {'period': period, 'status': status, 'q': text}
+    if period == 'custom':
+        qs.update(start=start_d.isoformat(), end=end_d.isoformat())
+    return render_template(
+        'admin_stock_requests.html', adds=adds, defects=defects, movement=movement, totals=totals,
+        period=period, status=status, q=text, start=start_d, end=end_d, qs=qs, users=users,
+        pending_outside=max(pending_all - pending_shown, 0), back=request.full_path.rstrip('?'))
+
+
+@admin_bp.route('/stock-audit')
+@login_required
+def stock_audit():
+    """What was in stock at the end of a chosen day (exact since the ledger started, estimated before)."""
+    if current_user.role != 'admin':
+        abort(403)
+    today = zim_today()
+    day = min(parse_day(request.args.get('date'), today), today)
+    text = (request.args.get('q') or '').strip().lower()
+    category = (request.args.get('category') or '').strip()
+    only_moved = request.args.get('moved') == '1'
+
+    query = Product.query
+    if category:
+        query = query.filter(Product.category == category)
+    if text:
+        query = query.filter(func.lower(Product.name).like(f"%{text}%") | func.lower(func.coalesce(Product.brand, '')).like(f"%{text}%"))
+    products = query.order_by(Product.name).all()
+
+    closing, exact = stock_levels(day, products)
+    opening, _ = stock_levels(day - timedelta(days=1), products)
+    rows = []
+    for p in products:
+        c, o = closing.get(p.id), opening.get(p.id)
+        if c is None:
+            continue  # not in the system yet that day
+        change = c - (o or 0) if o is not None else c
+        if only_moved and change == 0:
+            continue
+        rows.append({'p': p, 'opening': o, 'change': change, 'closing': c})
+
+    total_units = sum(r['closing'] for r in rows)
+    total_value = round(sum(r['closing'] * float(r['p'].cost_price or 0) for r in rows), 2)
+    started = ledger_start()
+    moves = day_movements(day) if exact else []
+    if moves:
+        shown = {p.id for p in products}
+        moves = [m for m in moves if m.product_id in shown]
+    users = {u.id: (u.full_name or u.username) for u in User.query.filter(User.role.in_(['cashier', 'admin'])).all()}
+    names = {p.id: p.name for p in products}
+    categories = [c for (c,) in db.session.query(Product.category).filter(Product.category.isnot(None)).distinct().order_by(Product.category) if c]
+    return render_template(
+        'admin_stock_audit.html', day=day, rows=rows, exact=exact, started=started, moves=moves, users=users,
+        names=names, labels=SOURCE_LABELS, q=text, category=category, categories=categories, only_moved=only_moved,
+        total_units=total_units, total_value=total_value, today=today)
+
+
+def _requests_back(default_view='requests'):
+    """Where to go after approving/rejecting: back to the page the admin was on."""
+    nxt = safe_next(request.form.get('next'), '')
+    return redirect(nxt or url_for('admin.stock_requests_page'))
+
+
 @admin_bp.route('/approve_stock_request/<int:request_id>', methods=['POST'])
 @login_required
 def approve_stock_request(request_id):
@@ -740,27 +964,37 @@ def approve_stock_request(request_id):
     req = StockRequest.query.get_or_404(request_id)
     if req.status != 'pending':
         flash("Request already processed.", "warning")
-        return redirect(url_for('admin.admin_dashboard', view='requests'))
+        return _requests_back()
 
     product = req.product
-    if not product or req.quantity <= 0:
+    if not product or not req.quantity or req.quantity <= 0:
         flash("Invalid request or product.", "danger")
-        return redirect(url_for('admin.admin_dashboard', view='requests'))
+        return _requests_back()
 
-    product.quantity += req.quantity
+    removing = (req.action or 'add') == 'deduct'
+    if removing:
+        if (product.quantity or 0) < req.quantity:
+            flash(f"Cannot remove {req.quantity} of {product.name}: only {product.quantity} in stock.", "danger")
+            return _requests_back()
+        product.quantity -= req.quantity
+    else:
+        product.quantity += req.quantity
     req.status = 'approved'
     req.approved_by = current_user.id
     req.approved_at = zim_now()
+    log_stock(product.id, -req.quantity if removing else req.quantity,
+              'request_deduct' if removing else 'request_add',
+              note=req.reason, ref_id=req.id, user_id=current_user.id)
 
     try:
         db.session.commit()
-        flash(f"Stock request for {product.name} approved.", "success")
+        flash(f"Request to {'remove' if removing else 'add'} {req.quantity} x {product.name} approved.", "success")
     except Exception as e:
         db.session.rollback()
         flash(f"Error approving request: {str(e)}", "danger")
         logger.error(f"Error approving StockRequest ID {request_id}: {str(e)}")
 
-    return redirect(url_for('admin.admin_dashboard', view='requests'))
+    return _requests_back()
 
 @admin_bp.route('/reject_stock_request/<int:request_id>', methods=['POST'])
 @login_required
@@ -771,14 +1005,14 @@ def reject_stock_request(request_id):
     req = StockRequest.query.get_or_404(request_id)
     if req.status != 'pending':
         flash("Request already processed.", "warning")
-        return redirect(url_for('admin.admin_dashboard', view='requests'))
+        return _requests_back()
 
     req.status = 'rejected'
     req.approved_by = current_user.id
     req.rejected_at = zim_now()
     db.session.commit()
-    flash(f"Stock request for {req.product.name} rejected.", "info")
-    return redirect(url_for('admin.admin_dashboard', view='requests'))
+    flash(f"Stock request for {req.product.name if req.product else 'product'} rejected.", "info")
+    return _requests_back()
 
 @admin_bp.route('/approve_defect/<int:request_id>', methods=['POST'])
 @login_required
@@ -789,19 +1023,20 @@ def approve_defect(request_id):
     defect = DefectRequests.query.get_or_404(request_id)
     if defect.status != 'Pending':
         flash("Request already processed.", "warning")
-        return redirect(url_for('admin.admin_dashboard', view='defects'))
+        return _requests_back()
 
     product = defect.product
     if product.quantity < defect.quantity:
         flash(f"Not enough stock to approve {defect.quantity} units of {product.name}.", "danger")
-        return redirect(url_for('admin.admin_dashboard', view='defects'))
+        return _requests_back()
 
     product.quantity -= defect.quantity
     defect.status = 'Approved'
     defect.approved_at = zim_now()
+    log_stock(product.id, -defect.quantity, 'defect', ref_id=defect.id, user_id=current_user.id)
     db.session.commit()
     flash(f"Defect request for {product.name} approved.", "success")
-    return redirect(url_for('admin.admin_dashboard', view='defects'))
+    return _requests_back()
 
 @admin_bp.route('/reject_defect/<int:request_id>', methods=['POST'])
 @login_required
@@ -812,13 +1047,13 @@ def reject_defect(request_id):
     defect = DefectRequests.query.get_or_404(request_id)
     if defect.status != 'Pending':
         flash("Request already processed.", "warning")
-        return redirect(url_for('admin.admin_dashboard', view='defects'))
+        return _requests_back()
 
     defect.status = 'Rejected'
     defect.rejected_at = zim_now()
     db.session.commit()
     flash(f"Defect request for {defect.product.name} rejected.", "info")
-    return redirect(url_for('admin.admin_dashboard', view='defects'))
+    return _requests_back()
 
 @admin_bp.route('/return_defect/<int:request_id>', methods=['POST'])
 @login_required
@@ -829,15 +1064,16 @@ def return_defect(request_id):
     defect = DefectRequests.query.get_or_404(request_id)
     if defect.status != 'Approved':
         flash("Only approved defects can be returned.", "warning")
-        return redirect(url_for('admin.admin_dashboard', view='defects'))
+        return _requests_back()
 
     product = defect.product
     product.quantity += defect.quantity
     defect.status = 'Returned'
     defect.returned_at = zim_now()
+    log_stock(product.id, defect.quantity, 'defect_return', ref_id=defect.id, user_id=current_user.id)
     db.session.commit()
     flash(f"{defect.quantity} units of {product.name} returned to stock.", "success")
-    return redirect(url_for('admin.admin_dashboard', view='defects'))
+    return _requests_back()
 
 @admin_bp.route('/export-report-pdf', methods=['POST'])
 @login_required
@@ -1169,6 +1405,7 @@ def reverse_sale(sale_id):
     # Step 1 — Restore stock
     product.quantity += sale.quantity
     db.session.add(product)
+    log_stock(product.id, sale.quantity, 'sale_reversal', ref_id=sale.id, user_id=current_user.id)
 
     # Step 2 — Adjust cash balance on sale day
     balance = DailyCashBalance.query.filter_by(date=sale_date).first()
