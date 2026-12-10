@@ -101,7 +101,16 @@ function filterTable() {
           <input type="text" name="customer_name" placeholder="Name" style="margin-top:8px">
           <input type="email" name="customer_email" placeholder="Email">
           <input type="text" name="customer_phone" placeholder="Phone">
+          <label style="display:flex;gap:8px;align-items:flex-start;margin-top:10px;font-weight:600">
+            <input type="checkbox" name="claim_commission" value="1" id="claimBox" style="margin-top:3px">
+            <span>I brought in this customer (claim commission)<small class="hint" style="display:block;font-weight:400">Needs the phone number above. Add the WhatsApp proof afterwards in My claims.</small></span>
+          </label>
         </details>
+        <script>
+          document.getElementById('claimBox').addEventListener('change', function () {
+            if (this.checked) { var d = this.closest('details'); d.open = true; var p = d.querySelector('[name=customer_phone]'); if (!p.value) { p.focus(); } }
+          });
+        </script>
 
         <div class="pos-actions">
           <button type="submit" class="big" formaction="{{ url_for('cashier.sell_items') }}">Complete sale</button>
