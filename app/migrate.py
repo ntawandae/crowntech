@@ -23,6 +23,10 @@ NEW_COLUMNS = {
         ("emailed_at", "TIMESTAMP"),
         ("whatsapped_at", "TIMESTAMP"),
     ],
+    "stock_request": [
+        ("approved_at", "TIMESTAMP"),
+        ("rejected_at", "TIMESTAMP"),
+    ],
     "quotation": [
         ("customer_email", "VARCHAR(120)"),
         ("customer_phone", "VARCHAR(30)"),
@@ -43,9 +47,16 @@ def upgrade_schema(db):
         for name, ddl in columns:
             if name not in existing:
                 ddl = ddl.replace("{TRUE}", true).replace("{FALSE}", false)
-                db.session.execute(text(f'ALTER TABLE "{table}" ADD COLUMN {name} {ddl}'))
-                log.info("Added column %s.%s", table, name)
-    db.session.commit()
+                try:
+                    db.session.execute(text(f'ALTER TABLE "{table}" ADD COLUMN {name} {ddl}'))
+                    db.session.commit()
+                    log.info("Added column %s.%s", table, name)
+                except Exception:
+                    # another worker may have added it a moment ago; anything else is logged with the reason
+                    db.session.rollback()
+                    if name in {c["name"] for c in inspect(db.engine).get_columns(table)}:
+                        continue
+                    log.exception("Could not add column %s.%s", table, name)
 
 
 def move_legacy_contracts(app, db):
