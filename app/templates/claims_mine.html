@@ -1,0 +1,65 @@
+{% extends "staff/layout.html" %}
+{% block title %}My claims{% endblock %}
+{% block content %}
+<h2>My commission claims</h2>
+<p class="muted">You earn {{ rate|round(2) }}% on customers you brought in yourself. Add proof (a WhatsApp chat export is best, or screenshots) and the admin will verify it. Claims can be started up to {{ window }} days after the sale.</p>
+
+<div class="card" style="margin-bottom:18px">
+  <div class="card-body" style="display:flex;gap:28px;flex-wrap:wrap">
+    <div><div class="hint">Approved this month</div><b style="font-size:1.4rem">${{ "%.2f"|format(totals.approved) }}</b></div>
+    <div><div class="hint">Waiting (if approved)</div><b style="font-size:1.4rem">${{ "%.2f"|format(totals.pending) }}</b></div>
+  </div>
+</div>
+
+<div class="card" style="margin-bottom:18px">
+  <div class="card-header">Claims</div>
+  <div class="card-body">
+  {% if not claims %}<p class="muted">No claims yet. Tick "I brought in this customer" at the till, or claim a recent sale below.</p>{% endif %}
+  {% for c in claims %}
+    {% set label, cls = labels[c.status] %}
+    <div style="border-top:1px solid #e3e8f2;padding:14px 0">
+      <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+        <div><b>{{ c.receipt.receipt_number }}</b> <span class="muted">{{ c.receipt.timestamp|when("%d %b %Y") }} &middot; {{ c.customer_phone }}</span></div>
+        <div><span class="badge {{ cls }}">{{ label }}</span> <b>${{ "%.2f"|format(amount(c)) }}</b></div>
+      </div>
+      {% if c.admin_note %}<div class="hint" style="margin-top:6px">Admin: {{ c.admin_note }}</div>{% endif %}
+      {% if c.proofs %}
+        <div class="hint" style="margin-top:6px">Files:
+          {% for p in c.proofs %}<a href="{{ url_for('claims.proof_file', proof_id=p.id) }}" target="_blank" rel="noopener">{{ p.original_name or 'file' }}</a>{% if not loop.last %}, {% endif %}{% endfor %}
+        </div>
+      {% endif %}
+      {% if c.status in ('needs_proof', 'pending') %}
+      <form method="POST" action="{{ url_for('claims.add_proof', claim_id=c.id) }}" enctype="multipart/form-data" style="margin-top:10px;display:grid;gap:8px;max-width:520px">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+        <input type="text" name="customer_phone" value="{{ c.customer_phone }}" placeholder="Customer phone" aria-label="Customer phone">
+        <input type="text" name="note" value="{{ c.note or '' }}" maxlength="300" placeholder="How did you get this customer? (ad, referral, WhatsApp...)" aria-label="Note">
+        <input type="file" name="proof" multiple accept=".txt,.zip,.jpg,.jpeg,.png,.webp,.pdf" {{ 'required' if c.status == 'needs_proof' }}>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="submit" class="btn btn-primary btn-sm">{{ 'Submit proof' if c.status == 'needs_proof' else 'Save / add files' }}</button>
+          <button type="submit" class="btn btn-danger btn-sm" formaction="{{ url_for('claims.withdraw', claim_id=c.id) }}" formnovalidate onclick="return confirm('Withdraw this claim?')">Withdraw</button>
+        </div>
+        <div class="hint">Up to {{ max_files }} files: WhatsApp export (.txt/.zip), images or PDF, 10 MB each. In WhatsApp: open the chat &rarr; Export chat.</div>
+      </form>
+      {% elif c.status == 'rejected' %}
+      <form method="POST" action="{{ url_for('claims.withdraw', claim_id=c.id) }}" style="margin-top:8px"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn btn-danger btn-sm" onclick="return confirm('Remove this claim?')">Remove</button></form>
+      {% endif %}
+    </div>
+  {% endfor %}
+  </div>
+</div>
+
+<div class="card">
+  <div class="card-header">Recent sales you haven't claimed (last {{ window }} days)</div>
+  <div class="card-body">
+  {% if not claimable %}<p class="muted">Nothing to claim.</p>{% endif %}
+  {% for r in claimable %}
+    <form method="POST" action="{{ url_for('claims.start', receipt_id=r.id) }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-top:1px solid #e3e8f2;padding:10px 0">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <span style="flex:1 1 220px"><b>{{ r.receipt_number }}</b> <span class="muted">{{ r.timestamp|when("%d %b") }} &middot; ${{ "%.2f"|format(r.total) }}{% if r.customer_name %} &middot; {{ r.customer_name }}{% endif %}</span></span>
+      <input type="text" name="customer_phone" value="{{ r.customer_phone or '' }}" placeholder="Customer phone" style="flex:1 1 150px;margin:0" required>
+      <button type="submit" class="btn btn-sm">Claim</button>
+    </form>
+  {% endfor %}
+  </div>
+</div>
+{% endblock %}

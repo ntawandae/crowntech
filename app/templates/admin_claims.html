@@ -1,0 +1,65 @@
+{% extends "staff/layout.html" %}
+{% block title %}Commission claims{% endblock %}
+{% block content %}
+<h2>Commission claims</h2>
+<p class="muted">Open the proof, find the first message with the customer, enter its date, then approve. The system checks the phone and flags repeat or already-known customers, but you make the call.</p>
+
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+  {% for key, (label, cls) in labels.items() %}
+    <a class="btn btn-sm {{ 'btn-primary' if status == key else 'btn-secondary' }}" href="{{ url_for('claims.review', status=key) }}">{{ label }} ({{ counts[key] }})</a>
+  {% endfor %}
+  <a class="btn btn-sm {{ 'btn-primary' if status == 'all' else 'btn-secondary' }}" href="{{ url_for('claims.review', status='all') }}">All</a>
+</div>
+
+{% if not items %}<div class="card"><div class="card-body muted">Nothing here.</div></div>{% endif %}
+{% for it in items %}
+  {% set c = it.claim %}{% set label, cls = labels[c.status] %}
+  <div class="card" style="margin-bottom:14px"><div class="card-body">
+    <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <div><b>{{ c.employee.full_name or c.employee.username }}</b> &middot; {{ c.receipt.receipt_number }} <span class="muted">{{ c.receipt.timestamp|when }}</span></div>
+      <div><span class="badge {{ cls }}">{{ label }}</span></div>
+    </div>
+    <div style="margin-top:6px">Customer: <b>{{ c.customer_phone }}</b>{% if c.receipt.customer_name %} ({{ c.receipt.customer_name }}){% endif %}
+      &middot; Sale value ${{ "%.2f"|format(it.base) }} &middot; Commission at {{ rate|round(2) }}%: <b>${{ "%.2f"|format(it.amount) }}</b></div>
+    {% if c.note %}<div class="hint">Employee note: {{ c.note }}</div>{% endif %}
+    {% if c.proofs %}<div style="margin-top:6px">Proof:
+      {% for p in c.proofs %}<a href="{{ url_for('claims.proof_file', proof_id=p.id) }}" target="_blank" rel="noopener">{{ p.original_name or 'file' }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</div>
+    {% else %}<div class="hint" style="margin-top:6px">No proof uploaded yet.</div>{% endif %}
+    {% for level, text in it.flags %}
+      <div class="flash-message {{ 'danger' if level == 'bad' else 'warning' }}" style="margin-top:8px">{{ text }}</div>
+    {% endfor %}
+    {% if c.status in ('approved', 'rejected') %}
+      <div class="hint" style="margin-top:8px">
+        {% if c.status == 'approved' %}Chat started {{ c.chat_started.strftime('%d %b %Y') if c.chat_started }}. {% endif %}
+        {% if c.admin_note %}Note: {{ c.admin_note }}. {% endif %}Decided by {{ c.reviewer.full_name or c.reviewer.username if c.reviewer else '-' }} {{ c.reviewed_at|when if c.reviewed_at }}.
+      </div>
+    {% endif %}
+    <form method="POST" action="{{ url_for('claims.decide', claim_id=c.id) }}" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <input type="hidden" name="back_status" value="{{ status }}">
+      {% if c.status in ('needs_proof', 'pending', 'rejected') %}
+        <label style="display:grid;gap:2px"><span class="hint">Date of first message</span>
+          <input type="date" name="chat_started" value="{{ c.chat_started.isoformat() if c.chat_started }}" max="{{ c.receipt.timestamp.date().isoformat() }}" style="margin:0"></label>
+        <input type="text" name="admin_note" maxlength="300" placeholder="Note / reason (needed to reject)" style="flex:1 1 220px;margin:0" value="{{ c.admin_note or '' }}">
+        <button name="action" value="approve" class="btn btn-success btn-sm">Approve</button>
+        <button name="action" value="reject" class="btn btn-danger btn-sm">Reject</button>
+      {% else %}
+        <button name="action" value="reopen" class="btn btn-secondary btn-sm" onclick="return confirm('Reopen this claim for another decision?')">Reopen</button>
+      {% endif %}
+    </form>
+  </div></div>
+{% endfor %}
+
+<div class="card" style="margin-top:22px;max-width:520px">
+  <div class="card-header">Settings</div>
+  <div class="card-body">
+    <form method="POST" action="{{ url_for('claims.settings') }}" style="display:grid;gap:10px">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <label>Commission rate (%) <input type="number" name="commission_rate" value="{{ '%g'|format(rate|float) }}" min="0" max="50" step="0.01" required></label>
+      <label>Days allowed to claim after a sale <input type="number" name="claim_window_days" value="{{ window }}" min="1" max="31" required></label>
+      <div class="hint">Changing the rate changes the amount shown on claims that aren't closed yet. Closed payroll months will keep their figures.</div>
+      <button class="btn btn-primary btn-sm" style="justify-self:start">Save settings</button>
+    </form>
+  </div>
+</div>
+{% endblock %}
