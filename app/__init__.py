@@ -49,12 +49,16 @@ def create_app(config_object=None):
     from .views.cashier import cashier_bp
     from .views.shop import shop_bp
     from .views.staff_orders import staff_orders_bp
+    from .views.claims import claims_bp
+    from .views.hr import hr_bp
 
     app.register_blueprint(shop_bp)                                   # public storefront at /
     app.register_blueprint(auth_bp, url_prefix="/auth")               # staff + shared login
     app.register_blueprint(admin_bp, url_prefix="/admin")
     app.register_blueprint(cashier_bp, url_prefix="/cashier")
     app.register_blueprint(staff_orders_bp, url_prefix="/staff/orders")
+    app.register_blueprint(claims_bp)                                 # commission claims (urls start /claims)
+    app.register_blueprint(hr_bp)                                     # my work, attendance, KPI scorecard, payroll (/hr)
 
     from .security import csrf_token
 
@@ -96,9 +100,15 @@ def create_app(config_object=None):
         from flask import session
         cart = session.get("shop_cart") or {}
         pending = 0
+        pending_claims = pending_content = 0
         if current_user.is_authenticated and current_user.role in STAFF_ROLES:
             from .models import Order
             pending = Order.query.filter(Order.status.in_(["paid", "reserved"])).count()
+            if current_user.role == "admin":
+                from .models import CommissionClaim
+                from .models import ActivityEntry
+                pending_claims = CommissionClaim.query.filter_by(status="pending").count()
+                pending_content = ActivityEntry.query.filter_by(status="pending").count()
         nav_cats = []
         try:
             from flask import request as _rq
@@ -122,6 +132,8 @@ def create_app(config_object=None):
             "google_on": bool(app.config["GOOGLE_CLIENT_ID"] and app.config["GOOGLE_CLIENT_SECRET"]
                           and app.config["GOOGLE_REDIRECT_URI"]),
             "staff_pending_orders": pending,
+            "staff_pending_claims": pending_claims,
+            "staff_pending_content": pending_content,
             "current_year": datetime.utcnow().year,
         }
 
@@ -165,5 +177,11 @@ def create_app(config_object=None):
         upgrade_schema(db)  # adds new columns (e.g. receipt.discount / delivery_fee) if missing
         from .migrate import move_legacy_contracts
         move_legacy_contracts(app, db)  # contracts are private now
+        try:
+            from .services.stockledger import ensure_baseline
+            ensure_baseline()  # one-time snapshot so "stock on a past date" has a starting point
+        except Exception:
+            db.session.rollback()
+            app.logger.exception("Stock ledger baseline failed")
 
     return app

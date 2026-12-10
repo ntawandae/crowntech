@@ -101,6 +101,8 @@ class StockRequest(db.Model):
     requested_by = db.Column(db.Integer, db.ForeignKey('user.id'))
     approved_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=True)
     timestamp = db.Column(db.DateTime, default=zim_now)
+    approved_at = db.Column(db.DateTime, nullable=True)   # when an admin approved it (Zimbabwe time)
+    rejected_at = db.Column(db.DateTime, nullable=True)   # when an admin rejected it
 
     product = db.relationship('Product', backref='stock_requests')
 
@@ -335,3 +337,226 @@ class CustomerAddress(db.Model):
     def full(self):
         """Single line used on orders and receipts (Order.delivery_address is one text column)."""
         return ", ".join(part for part in (self.address, self.city) if part)
+
+
+class StockMovement(db.Model):
+    """
+    Stock ledger: one row every time a product's quantity changes (sale, reversal, approved
+    request, defect, online order, direct edit...). Lets the admin see what was in stock on any
+    past day. Times are Zimbabwe local time, like sales and requests.
+    """
+    __tablename__ = "stock_movement"
+
+    id = db.Column(db.Integer, primary_key=True)
+    product_id = db.Column(db.Integer, db.ForeignKey("product.id", ondelete="SET NULL"), nullable=True, index=True)
+    change = db.Column(db.Integer, nullable=False)          # +added / -removed (0 for the starting snapshot)
+    qty_after = db.Column(db.Integer, nullable=False)       # quantity in stock right after this change
+    source = db.Column(db.String(30), nullable=False)       # baseline / sale / sale_reversal / request_add / ...
+    note = db.Column(db.String(255))
+    ref_id = db.Column(db.Integer)                          # id of the sale / request / order behind it
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
+    timestamp = db.Column(db.DateTime, default=zim_now, nullable=False, index=True)
+
+    product = db.relationship("Product", lazy=True)
+
+
+# ----------------------------------------------------------------------
+# Staff pay: commission claims and payroll settings
+# ----------------------------------------------------------------------
+class PayrollSetting(db.Model):
+    """Editable pay rules (commission rate, claim window...). Defaults live in services/claims.py."""
+    __tablename__ = "payroll_setting"
+
+    key = db.Column(db.String(50), primary_key=True)
+    value = db.Column(db.String(100), nullable=False)
+    updated_at = db.Column(db.DateTime, default=zim_now, onupdate=zim_now)
+    updated_by = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"), nullable=True)
+
+
+class CommissionClaim(db.Model):
+    """
+    An employee's claim that they brought in the customer on one till sale (contract section 7).
+    status: needs_proof -> pending (proof uploaded) -> approved / rejected (admin). One claim per receipt.
+    """
+    __tablename__ = "commission_claim"
+
+    id = db.Column(db.Integer, primary_key=True)
+    receipt_id = db.Column(db.Integer, db.ForeignKey("receipt.id"), unique=True, nullable=False)
+    employee_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    customer_phone = db.Column(db.String(30))
+    note = db.Column(db.String(300))                       # employee: how they got this customer
+    status = db.Column(db.String(20), nullable=False, default="needs_proof", index=True)
+    created_at = db.Column(db.DateTime, default=zim_now, nullable=False)
+    submitted_at = db.Column(db.DateTime)                  # first proof uploaded
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"))
+    reviewed_at = db.Column(db.DateTime)
+    chat_started = db.Column(db.Date)                      # date of the earliest message, as read by the admin
+    admin_note = db.Column(db.String(300))
+
+    receipt = db.relationship("Receipt", backref=db.backref("commission_claim", uselist=False))
+    employee = db.relationship("User", foreign_keys=[employee_id])
+    reviewer = db.relationship("User", foreign_keys=[reviewed_by])
+    proofs = db.relationship("ClaimProof", backref="claim", cascade="all, delete-orphan",
+                             order_by="ClaimProof.id")
+
+
+class ClaimProof(db.Model):
+    """One uploaded proof file (WhatsApp chat export or screenshot). Stored privately."""
+    __tablename__ = "claim_proof"
+
+    id = db.Column(db.Integer, primary_key=True)
+    claim_id = db.Column(db.Integer, db.ForeignKey("commission_claim.id"), nullable=False, index=True)
+    stored_name = db.Column(db.String(200), nullable=False)
+    original_name = db.Column(db.String(200))
+    created_at = db.Column(db.DateTime, default=zim_now, nullable=False)
+
+
+# ----------------------------------------------------------------------
+# Staff performance and payroll (activity log, attendance, KPI scores, pay runs)
+# ----------------------------------------------------------------------
+class PayProfile(db.Model):
+    """Who is paid through payroll, and their monthly basic salary."""
+    __tablename__ = "pay_profile"
+
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), primary_key=True)
+    basic_salary = db.Column(db.Float, nullable=False, default=150.0)
+    start_date = db.Column(db.Date)                       # first day of work; part months are pro-rated
+    active = db.Column(db.Boolean, nullable=False, default=True)
+
+    user = db.relationship("User")
+
+
+class Holiday(db.Model):
+    __tablename__ = "holiday"
+
+    id = db.Column(db.Integer, primary_key=True)
+    day = db.Column(db.Date, unique=True, nullable=False)
+    name = db.Column(db.String(80))
+
+
+class AttendanceRecord(db.Model):
+    """One row per employee per working day. status: present / late / offsite / leave / absent_notified / absent_unnotified."""
+    __tablename__ = "attendance_record"
+    __table_args__ = (db.UniqueConstraint("user_id", "day", name="uq_attendance_user_day"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    day = db.Column(db.Date, nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False, default="present")
+    clock_in = db.Column(db.DateTime)
+    clock_out = db.Column(db.DateTime)
+    note = db.Column(db.String(200))
+
+    user = db.relationship("User")
+
+
+class ActivityEntry(db.Model):
+    """Something the employee did that counts towards KPIs: post, reel, flyer or marketing idea. Admin approves."""
+    __tablename__ = "activity_entry"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    kind = db.Column(db.String(12), nullable=False, index=True)   # post / reel / flyer / idea
+    day = db.Column(db.Date, nullable=False, index=True)
+    title = db.Column(db.String(150), nullable=False)
+    link = db.Column(db.String(300))
+    note = db.Column(db.String(600))
+    proof_file = db.Column(db.String(200))                         # stored name of an optional screenshot
+    proof_name = db.Column(db.String(200))
+    status = db.Column(db.String(12), nullable=False, default="pending", index=True)
+    admin_note = db.Column(db.String(300))
+    reviewed_by = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"))
+    created_at = db.Column(db.DateTime, default=zim_now, nullable=False)
+
+    user = db.relationship("User", foreign_keys=[user_id])
+
+
+class WeeklyReport(db.Model):
+    __tablename__ = "weekly_report"
+    __table_args__ = (db.UniqueConstraint("user_id", "week_start", name="uq_report_user_week"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    week_start = db.Column(db.Date, nullable=False, index=True)   # the Monday
+    content_done = db.Column(db.String(1500))
+    enquiries = db.Column(db.Integer, default=0)
+    leads = db.Column(db.Integer, default=0)
+    sales_notes = db.Column(db.String(1500))
+    submitted_at = db.Column(db.DateTime, default=zim_now, nullable=False)
+
+    user = db.relationship("User")
+
+
+class MonthlyTarget(db.Model):
+    __tablename__ = "monthly_target"
+    __table_args__ = (db.UniqueConstraint("user_id", "month", name="uq_target_user_month"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False)
+    month = db.Column(db.String(7), nullable=False)               # 2026-12
+    amount = db.Column(db.Float, nullable=False)
+
+
+class ManagerScore(db.Model):
+    """Points the admin gives for one judgement-based KPI line in one month."""
+    __tablename__ = "manager_score"
+    __table_args__ = (db.UniqueConstraint("user_id", "month", "key", name="uq_score_user_month_key"),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    month = db.Column(db.String(7), nullable=False, index=True)
+    key = db.Column(db.String(30), nullable=False)
+    points = db.Column(db.Float, nullable=False, default=0.0)
+    note = db.Column(db.String(200))
+
+
+class PayrollAdjustment(db.Model):
+    """A manual extra or deduction for one employee in one month (delivery pay, advance, correction...)."""
+    __tablename__ = "payroll_adjustment"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    month = db.Column(db.String(7), nullable=False, index=True)
+    label = db.Column(db.String(100), nullable=False)
+    amount = db.Column(db.Float, nullable=False)                  # negative = deduction
+    created_by = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"))
+
+
+class PayrollRun(db.Model):
+    """A closed month. Lines hold frozen figures, so later changes to sales or settings never alter a payslip."""
+    __tablename__ = "payroll_run"
+
+    id = db.Column(db.Integer, primary_key=True)
+    month = db.Column(db.String(7), unique=True, nullable=False)
+    status = db.Column(db.String(10), nullable=False, default="final")   # final / paid
+    finalized_by = db.Column(db.Integer, db.ForeignKey("user.id", ondelete="SET NULL"))
+    finalized_at = db.Column(db.DateTime, default=zim_now)
+    paid_at = db.Column(db.DateTime)
+    lines = db.relationship("PayrollLine", backref="run", cascade="all, delete-orphan", order_by="PayrollLine.id")
+
+
+class PayrollLine(db.Model):
+    __tablename__ = "payroll_line"
+
+    id = db.Column(db.Integer, primary_key=True)
+    run_id = db.Column(db.Integer, db.ForeignKey("payroll_run.id"), nullable=False, index=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    basic = db.Column(db.Float, nullable=False, default=0.0)          # basic for the month after pro-rating
+    deduction = db.Column(db.Float, nullable=False, default=0.0)
+    kpi_total = db.Column(db.Float, nullable=False, default=0.0)
+    kpi_bonus = db.Column(db.Float, nullable=False, default=0.0)
+    commission = db.Column(db.Float, nullable=False, default=0.0)
+    adjustments = db.Column(db.Float, nullable=False, default=0.0)
+    net = db.Column(db.Float, nullable=False, default=0.0)
+    details = db.Column(db.Text)                                       # JSON: kpi lines, absences, claims, adjustments
+
+    user = db.relationship("User")
+
+
+class PayrollClaimLink(db.Model):
+    """Marks a commission claim as paid in a payroll line, so it is never paid twice."""
+    __tablename__ = "payroll_claim_link"
+
+    claim_id = db.Column(db.Integer, db.ForeignKey("commission_claim.id"), primary_key=True)
+    line_id = db.Column(db.Integer, db.ForeignKey("payroll_line.id"), nullable=False, index=True)
+    amount = db.Column(db.Float, nullable=False)
