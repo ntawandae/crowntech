@@ -36,7 +36,7 @@ def _load_secret_key():
 class Config:
     # --- core -----------------------------------------------------------
     SECRET_KEY = _load_secret_key()
-    SQLALCHEMY_DATABASE_URI = os.environ.get("DATABASE_URL", "sqlite:///inventory.db")
+    SQLALCHEMY_DATABASE_URI = (os.environ.get("DATABASE_URL") or "sqlite:///inventory_test.db")
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     MAX_CONTENT_LENGTH = 16 * 1024 * 1024  # 16 MB uploads
     SESSION_COOKIE_HTTPONLY = True
