@@ -11,6 +11,7 @@ from ..models import Product, Sale, db, StockRequest, DefectRequests, Expense, Q
 from sqlalchemy import func
 from flask import current_app
 from ..services import documents, pos, quotes
+from ..services import claims as claims_svc
 from ..security import safe_next
 from ..services.pos import PricingError, SaleError
 from ..services.quotes import generate_quotation_number
@@ -189,11 +190,15 @@ def _process_sale(want_receipt):
     """Shared by 'Sell' and 'Sell & receipt'. The cart is only emptied once the sale is saved."""
     back = redirect(url_for('cashier.cashier_dashboard'))
     confirmed = bool(request.form.get('confirm_duplicate'))
+    claim_requested = bool(request.form.get('claim_commission'))   # "I brought in this customer"
     try:
         with _record_lock:
             lines = _cart_lines()
             if not lines:
                 flash("Cart is empty.", "warning")
+                return back
+            if claim_requested and not claims_svc.valid_phone(request.form.get('customer_phone')):
+                flash("To claim commission, enter the customer's phone number under Customer details.", "danger")
                 return back
             pricing = _price_from_form(lines)
             if not confirmed:
@@ -218,6 +223,16 @@ def _process_sale(want_receipt):
     session.pop('discount', None)
     session.modified = True
     receipt = result['receipt']
+    if claim_requested:                                       # a failed claim never undoes the sale
+        try:
+            claims_svc.create_claim(receipt, current_user, phone=request.form.get('customer_phone'))
+            flash("Commission claim started: open My claims to add the WhatsApp proof.", "success")
+        except claims_svc.ClaimError as exc:
+            flash(f"Sale saved, but the claim could not be started: {exc}", "warning")
+        except Exception:
+            db.session.rollback()
+            logger.exception("Could not start commission claim")
+            flash("Sale saved, but the commission claim could not be started. Claim it from My claims.", "warning")
     summary = f"Sale completed. Receipt #{receipt.receipt_number} - total ${receipt.total:.2f}."
     emailed = documents.auto_email_receipt(receipt)          # only if the customer's email was entered
     if emailed:
