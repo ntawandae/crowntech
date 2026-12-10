@@ -1,0 +1,37 @@
+{% extends "staff/layout.html" %}
+{% block title %}Pay settings{% endblock %}
+{% block content %}
+<h2>Pay settings</h2>
+<div class="card" style="margin-bottom:18px"><div class="card-header">Employees</div><div class="card-body">
+  {% for p in profs %}
+  <form method="POST" action="{{ url_for('hr.settings_employee') }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;border-top:1px solid #e3e8f2;padding:8px 0">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ p.user_id }}">
+    <b style="flex:1 1 150px">{{ p.user.full_name or p.user.username }}</b>
+    <label class="small">Basic $ <input type="number" name="basic_salary" step="0.01" min="0" value="{{ '%.2f'|format(p.basic_salary) }}" style="width:100px;margin:0"></label>
+    <label class="small">Start date <input type="date" name="start_date" value="{{ p.start_date.isoformat() if p.start_date }}" style="margin:0"></label>
+    <label class="small"><input type="checkbox" name="active" value="1" {{ 'checked' if p.active }}> Paid via payroll</label>
+    <button class="btn btn-sm btn-secondary">Save</button></form>
+  {% else %}<p class="muted">No cashiers yet.</p>{% endfor %}
+  <div class="hint">Set the start date for new hires so their first month is pro-rated.</div>
+</div></div>
+
+<div class="card" style="margin-bottom:18px"><div class="card-header">KPI targets, bonus and shop hours</div><div class="card-body">
+  <form method="POST" action="{{ url_for('hr.settings_save') }}" style="display:grid;gap:8px;max-width:460px">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    {% for key, label in [('posts_per_week','Posts per week'),('reels_per_week','Reels per week'),('flyers_per_month','Flyers per month'),('ideas_per_month','Ideas per month'),('late_grace_minutes','Late after opening time (minutes)'),('open_weekday','Opening time Mon-Fri (HH:MM)'),('open_saturday','Opening time Saturday (HH:MM)'),('tier1_min','Bonus tier 1: minimum score'),('tier1_bonus','Bonus tier 1: amount $'),('tier2_min','Bonus tier 2: minimum score'),('tier2_bonus','Bonus tier 2: amount $'),('tier3_min','Bonus tier 3: minimum score'),('tier3_bonus','Bonus tier 3: amount $')] %}
+      <label>{{ label }} <input type="text" name="{{ key }}" value="{{ s(key) }}" required></label>
+    {% endfor %}
+    <button class="btn btn-primary btn-sm" style="justify-self:start">Save</button>
+  </form>
+  <div class="hint" style="margin-top:8px">Commission rate and claim window are on the Commission claims page.</div>
+</div></div>
+
+<div class="card"><div class="card-header">Public holidays (shop closed, not counted as working days)</div><div class="card-body">
+  {% for h in holidays %}<div style="display:flex;justify-content:space-between;padding:4px 0">
+    <span>{{ h.day.strftime('%a %d %b %Y') }} {{ h.name or '' }}</span>
+    <form method="POST" action="{{ url_for('hr.holiday_delete', hid=h.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn btn-danger btn-sm">Remove</button></form></div>{% endfor %}
+  <form method="POST" action="{{ url_for('hr.holiday_add') }}" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="date" name="day" required style="margin:0"><input type="text" name="name" placeholder="Name" maxlength="80" style="margin:0"><button class="btn btn-secondary btn-sm">Add</button></form>
+</div></div>
+{% endblock %}

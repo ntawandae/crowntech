@@ -1,0 +1,31 @@
+{% extends "staff/layout.html" %}
+{% block title %}Attendance{% endblock %}
+{% block content %}
+<h2>Attendance</h2>
+{% if not summary %}<p class="muted">No employees yet.</p>{% else %}
+<form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+  <select name="user" onchange="this.form.submit()">{% for p in profs %}<option value="{{ p.user_id }}" {{ 'selected' if p.user_id == uid }}>{{ p.user.full_name or p.user.username }}</option>{% endfor %}</select>
+  <input type="hidden" name="month" value="{{ month }}">
+  <a class="btn btn-sm btn-secondary" href="{{ url_for('hr.attendance', month=prev, user=uid) }}">&lsaquo;</a><b>{{ label }}</b>
+  <a class="btn btn-sm btn-secondary" href="{{ url_for('hr.attendance', month=nxt, user=uid) }}">&rsaquo;</a>
+</form>
+<p class="muted">Late: {{ summary.late }} &middot; Absent (notified): {{ summary.notified }} &middot; Absent (not notified): {{ summary.unnotified }} &middot; Leave: {{ summary.leave }} &middot; <b>Unrecorded past days: {{ summary.unrecorded|length }}</b></p>
+{% if summary.unrecorded %}
+<form method="POST" action="{{ url_for('hr.attendance_fill') }}" style="margin-bottom:12px"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ uid }}"><input type="hidden" name="month" value="{{ month }}">
+  <button class="btn btn-secondary btn-sm" onclick="return confirm('Mark every unrecorded past working day as present?')">Mark all unrecorded past days present</button></form>
+{% endif %}
+<div class="table-responsive"><table class="table">
+  <thead><tr><th>Day</th><th>In / out</th><th>Status</th></tr></thead>
+  <tbody>{% for d in summary.workdays %}{% set r = summary.records.get(d) %}
+    <tr><td>{{ d.strftime('%a %d %b') }}</td>
+    <td class="muted small">{% if r and r.clock_in %}{{ r.clock_in.strftime('%H:%M') }}{% if r.clock_out %} &ndash; {{ r.clock_out.strftime('%H:%M') }}{% endif %}{% endif %}</td>
+    <td>{% if d > today %}<span class="muted">upcoming</span>{% else %}
+      <form method="POST" action="{{ url_for('hr.attendance_set') }}" style="display:flex;gap:6px;flex-wrap:wrap">
+        <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="user_id" value="{{ uid }}"><input type="hidden" name="day" value="{{ d.isoformat() }}">
+        <select name="status" style="margin:0">{% if not r %}<option value="" selected disabled>not recorded</option>{% endif %}{% for k, v in statuses.items() %}<option value="{{ k }}" {{ 'selected' if r and r.status == k }}>{{ v }}</option>{% endfor %}</select>
+        <input type="text" name="note" value="{{ r.note if r and r.note }}" placeholder="Note" maxlength="200" style="margin:0;flex:1 1 140px">
+        <button class="btn btn-sm btn-secondary">Save</button></form>{% endif %}</td></tr>
+  {% endfor %}</tbody>
+</table></div>
+{% endif %}
+{% endblock %}

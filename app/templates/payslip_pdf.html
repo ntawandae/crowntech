@@ -1,0 +1,38 @@
+{% extends "pdf/base.html" %}
+{% block title %}Payslip {{ label }}{% endblock %}
+{% block header_right %}
+  <div class="doc-title">PAYSLIP</div>
+  <div class="doc-sub"><b>{{ label }}</b><br>Issued {{ line.run.finalized_at.strftime('%d %B %Y') }}</div>
+{% endblock %}
+{% block footer_note %}Confidential. Prepared under the Employment &amp; Performance Agreement.{% endblock %}
+{% block content %}
+<table width="100%" cellpadding="0" cellspacing="0"><tr><td class="box">
+  <div class="label">EMPLOYEE</div><div class="name">{{ (line.user.full_name or line.user.username)|pdftext(60) }}</div>
+  <div class="line">Working days in month: {{ d.working_days }} &middot; Days employed: {{ d.days_employed }}</div>
+</td></tr></table>
+
+<h2 class="section">Earnings and deductions</h2>
+<table class="items" cellpadding="0" cellspacing="0">
+  <tr><th>Item</th><th class="r">Amount (USD)</th></tr>
+  <tr><td>Basic salary{% if d.days_employed != d.working_days %} (pro-rated){% endif %}</td><td class="r">{{ "%.2f"|format(line.basic) }}</td></tr>
+  <tr class="alt"><td>Absence deduction ({{ d.absent_notified }} notified, {{ d.absent_unnotified }} unnotified at ${{ "%.2f"|format(d.daily_rate) }}/day)</td><td class="r minus">-{{ "%.2f"|format(line.deduction) }}</td></tr>
+  <tr><td>KPI performance bonus (score {{ line.kpi_total }} / 100)</td><td class="r">{{ "%.2f"|format(line.kpi_bonus) }}</td></tr>
+  <tr class="alt"><td>Sales commission ({{ d.claims|length }} approved claim(s) at {{ d.rate }}%)</td><td class="r">{{ "%.2f"|format(line.commission) }}</td></tr>
+  {% for a in d.adjustments %}<tr><td>{{ a.label|pdftext(80) }}</td><td class="r {{ 'minus' if a.amount < 0 }}">{{ "%.2f"|format(a.amount) }}</td></tr>{% endfor %}
+</table>
+<table class="totals" cellpadding="0" cellspacing="0"><tr class="grand"><td>NET PAY</td><td class="r amt">${{ "%.2f"|format(line.net) }}</td></tr></table>
+
+<h2 class="section">KPI breakdown</h2>
+<table class="items" cellpadding="0" cellspacing="0">
+  <tr><th>Indicator</th><th class="r">Points</th></tr>
+  {% for k in d.kpi %}<tr {{ 'class=alt' if loop.index is even }}><td>{{ k.label|pdftext(70) }}</td><td class="r">{{ k.points }} / {{ k.max }}</td></tr>{% endfor %}
+</table>
+
+{% if d.claims %}
+<h2 class="section">Commission paid</h2>
+<table class="items" cellpadding="0" cellspacing="0">
+  <tr><th>Receipt</th><th class="r">Sale value</th><th class="r">Commission</th></tr>
+  {% for c in d.claims %}<tr><td>{{ c.receipt }}</td><td class="r">{{ "%.2f"|format(c.base) }}</td><td class="r">{{ "%.2f"|format(c.amount) }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,28 @@
+{% extends "staff/layout.html" %}
+{% block title %}Content review{% endblock %}
+{% block content %}
+<h2>Content &amp; ideas review</h2>
+<p class="muted">Open the link or screenshot, check it was really published, then approve. Only approved items count towards KPI points.</p>
+<div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:14px">
+  {% for s in ('pending','approved','rejected') %}<a class="btn btn-sm {{ 'btn-primary' if status == s else 'btn-secondary' }}" href="{{ url_for('hr.review', status=s) }}">{{ s|capitalize }} ({{ counts[s] }})</a>{% endfor %}
+  <a class="btn btn-sm {{ 'btn-primary' if status == 'all' else 'btn-secondary' }}" href="{{ url_for('hr.review', status='all') }}">All</a>
+</div>
+{% if not entries %}<div class="card"><div class="card-body muted">Nothing here.</div></div>{% endif %}
+{% for e in entries %}
+<div class="card" style="margin-bottom:12px"><div class="card-body">
+  <div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+    <span><b>{{ e.user.full_name or e.user.username }}</b> &middot; {{ kinds[e.kind] }} &middot; {{ e.day.strftime('%d %b %Y') }}</span>
+    <span class="badge {{ {'pending':'badge-info','approved':'badge-ok','rejected':'badge-bad'}[e.status] }}">{{ e.status|capitalize }}</span>
+  </div>
+  <div style="margin-top:4px"><b>{{ e.title }}</b></div>
+  {% if e.note %}<div class="hint">{{ e.note }}</div>{% endif %}
+  <div style="margin-top:4px">{% if e.link %}<a href="{{ e.link }}" target="_blank" rel="noopener noreferrer">Open link</a>{% endif %}{% if e.link and e.proof_file %} &middot; {% endif %}{% if e.proof_file %}<a href="{{ url_for('hr.activity_proof', entry_id=e.id) }}" target="_blank" rel="noopener">{{ e.proof_name or 'proof' }}</a>{% endif %}</div>
+  <form method="POST" action="{{ url_for('hr.review_entry', entry_id=e.id) }}" style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <input type="text" name="admin_note" maxlength="300" value="{{ e.admin_note or '' }}" placeholder="Note (needed to reject)" style="flex:1 1 220px;margin:0">
+    {% if e.status != 'approved' %}<button name="action" value="approve" class="btn btn-success btn-sm">Approve</button>{% endif %}
+    {% if e.status != 'rejected' %}<button name="action" value="reject" class="btn btn-danger btn-sm">Reject</button>{% endif %}
+  </form>
+</div></div>
+{% endfor %}
+{% endblock %}

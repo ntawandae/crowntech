@@ -1,0 +1,52 @@
+{% extends "staff/layout.html" %}
+{% block title %}Payroll {{ label }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('hr.payroll_list') }}">&lsaquo; All months</a></p>
+<h2>Payroll &mdash; {{ label }}</h2>
+
+{% if run %}
+  <p>Closed {{ run.finalized_at|when }}. {% if run.status == 'paid' %}<span class="badge badge-ok">Paid {{ run.paid_at|when("%d %b %Y") }}</span>{% else %}<span class="badge badge-info">Awaiting payment</span>{% endif %}</p>
+  <div class="table-responsive"><table class="table">
+    <thead><tr><th>Employee</th><th>Basic</th><th>Absence</th><th>KPI</th><th>Bonus</th><th>Commission</th><th>Adjust.</th><th>Net pay</th><th></th></tr></thead>
+    <tbody>{% for l in run.lines %}<tr>
+      <td>{{ l.user.full_name or l.user.username }}</td><td>${{ "%.2f"|format(l.basic) }}</td><td>-${{ "%.2f"|format(l.deduction) }}</td>
+      <td>{{ l.kpi_total }}</td><td>${{ "%.2f"|format(l.kpi_bonus) }}</td><td>${{ "%.2f"|format(l.commission) }}</td><td>${{ "%.2f"|format(l.adjustments) }}</td>
+      <td><b>${{ "%.2f"|format(l.net) }}</b></td><td><a href="{{ url_for('hr.payslip', line_id=l.id) }}">Payslip</a></td></tr>{% endfor %}
+    <tr><td colspan="7"><b>Total to pay</b></td><td colspan="2"><b>${{ "%.2f"|format(run.lines|sum(attribute='net')) }}</b></td></tr></tbody>
+  </table></div>
+  <div style="display:flex;gap:8px;flex-wrap:wrap">
+    {% if run.status != 'paid' %}
+    <form method="POST" action="{{ url_for('hr.payroll_paid', month=month) }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn btn-success" onclick="return confirm('Mark this month as paid?')">Mark as paid</button></form>
+    <form method="POST" action="{{ url_for('hr.payroll_reopen', month=month) }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn btn-danger" onclick="return confirm('Reopen this month? The payslips will be deleted and figures recalculated.')">Reopen month</button></form>
+    {% endif %}
+  </div>
+{% else %}
+  <div class="table-responsive"><table class="table">
+    <thead><tr><th>Employee</th><th>Basic</th><th>Absence</th><th>KPI</th><th>Bonus</th><th>Commission</th><th>Adjust.</th><th>Net pay</th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td>{{ r.profile.user.full_name or r.profile.user.username }}{% for p in r.problems %}<div class="hint" style="color:#b3261e">{{ p }}</div>{% endfor %}</td>
+      <td>${{ "%.2f"|format(r.basic) }}</td><td>-${{ "%.2f"|format(r.deduction) }}</td><td>{{ r.kpi_total }}</td><td>${{ "%.2f"|format(r.kpi_bonus) }}</td>
+      <td>${{ "%.2f"|format(r.commission) }}<div class="hint">{{ r.details.claims|length }} claim(s)</div></td><td>${{ "%.2f"|format(r.adjustments) }}</td><td><b>${{ "%.2f"|format(r.net) }}</b></td></tr>
+    {% else %}<tr><td colspan="8" class="muted">No employees to pay. Check Pay settings.</td></tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="hint">Fix red items on the Scorecard and Attendance pages first. Absence deduction = daily rate (basic &divide; working days) &times; 1 for notified, &times; 2 for unnotified absences.</p>
+
+  <div class="card" style="margin:14px 0"><div class="card-header">Adjustments</div><div class="card-body">
+    {% for a in adjustments %}<div style="display:flex;justify-content:space-between;padding:4px 0">
+      <span>{{ names.get(a.user_id) }} &middot; {{ a.label }} &middot; <b>${{ "%.2f"|format(a.amount) }}</b></span>
+      <form method="POST" action="{{ url_for('hr.payroll_adjust_delete', adj_id=a.id) }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn btn-danger btn-sm">Remove</button></form></div>{% endfor %}
+    <form method="POST" action="{{ url_for('hr.payroll_adjust', month=month) }}" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <select name="user_id" required style="margin:0">{% for p in profs %}<option value="{{ p.user_id }}">{{ p.user.full_name or p.user.username }}</option>{% endfor %}</select>
+      <input type="text" name="label" placeholder="e.g. Sunday delivery pay" maxlength="100" required style="margin:0;flex:1 1 200px">
+      <input type="number" name="amount" step="0.01" placeholder="Amount (negative = deduct)" required style="margin:0;width:200px">
+      <button class="btn btn-secondary btn-sm">Add</button></form>
+  </div></div>
+
+  <form method="POST" action="{{ url_for('hr.payroll_finalize', month=month) }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label style="display:block;margin-bottom:8px"><input type="checkbox" name="force" value="1"> Close even if items above are missing (they count as zero)</label>
+    <button class="btn btn-primary" onclick="return confirm('Close {{ label }}? Figures will be frozen and payslips created.')">Close month &amp; create payslips</button>
+  </form>
+{% endif %}
+{% endblock %}

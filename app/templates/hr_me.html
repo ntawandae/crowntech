@@ -1,0 +1,72 @@
+{% extends "staff/layout.html" %}
+{% block title %}My work{% endblock %}
+{% block content %}
+<h2>My work</h2>
+<div style="display:flex;gap:10px;align-items:center;margin-bottom:14px">
+  <a class="btn btn-sm btn-secondary" href="{{ url_for('hr.me', month=prev) }}">&lsaquo;</a><b>{{ label }}</b>
+  <a class="btn btn-sm btn-secondary" href="{{ url_for('hr.me', month=nxt) }}">&rsaquo;</a>
+</div>
+
+<div class="card" style="margin-bottom:18px"><div class="card-header">Today</div><div class="card-body">
+  {% if not can_clock %}<p class="muted">The shop is closed on Sundays.</p>
+  {% elif rec and rec.clock_in %}
+    <p>Clocked in at <b>{{ rec.clock_in.strftime('%H:%M') }}</b>{% if rec.status == 'late' %} <span class="badge badge-warn">Late</span>{% endif %}{% if rec.clock_out %}, out at <b>{{ rec.clock_out.strftime('%H:%M') }}</b>{% endif %}.</p>
+    {% if not rec.clock_out %}<form method="POST" action="{{ url_for('hr.clock') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="out"><button class="btn btn-secondary btn-sm">Clock out</button></form>{% endif %}
+  {% else %}
+    <form method="POST" action="{{ url_for('hr.clock') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="in"><button class="btn btn-primary">Clock in</button></form>
+  {% endif %}
+</div></div>
+
+<div class="card" style="margin-bottom:18px"><div class="card-header">My KPI points so far: <b>{{ kpi.total }}</b> / 100</div><div class="card-body">
+  <div class="table-responsive"><table class="table">
+    <thead><tr><th>Indicator</th><th>Points</th><th>How it is measured</th></tr></thead>
+    <tbody>{% for l in kpi.lines %}<tr>
+      <td>{{ l.label }}</td>
+      <td>{% if l.missing %}<span class="muted">not scored yet</span>{% else %}{{ l.points }} / {{ l.max }}{% endif %}</td>
+      <td class="muted small">{{ l.detail }}{% if l.source == 'manager' and not l.detail and not l.missing %}scored by admin{% elif l.source == 'manager' and l.missing %}scored by admin at month end{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <div class="hint">Bonus at this score: ${{ "%.0f"|format(kpi.bonus) }}. Marketing items only count once the admin approves them.</div>
+</div></div>
+
+<div class="card" style="margin-bottom:18px"><div class="card-header">Log content or an idea</div><div class="card-body">
+  <form method="POST" action="{{ url_for('hr.add_activity') }}" enctype="multipart/form-data" style="display:grid;gap:8px;max-width:560px">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <select name="kind" required>{% for k, v in kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select>
+    <input type="date" name="day" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}" required>
+    <input type="text" name="title" maxlength="150" placeholder="Short title (e.g. AirPods Pro reel)" required>
+    <input type="url" name="link" maxlength="300" placeholder="Link to the post (https://...)">
+    <textarea name="note" maxlength="600" rows="2" placeholder="Notes (optional). For an idea, describe it here."></textarea>
+    <input type="file" name="proof" accept=".jpg,.jpeg,.png,.webp,.pdf,.mp4">
+    <div class="hint">Add a link, a screenshot, or both, so the admin can check it.</div>
+    <button class="btn btn-primary btn-sm" style="justify-self:start">Submit</button>
+  </form>
+  <h4 style="margin-top:18px">Logged this month</h4>
+  {% if not entries %}<p class="muted">Nothing yet.</p>{% endif %}
+  {% for e in entries %}
+    <div style="border-top:1px solid #e3e8f2;padding:8px 0;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+      <span>{{ e.day.strftime('%d %b') }} &middot; {{ kinds[e.kind] }} &middot; <b>{{ e.title }}</b>{% if e.admin_note %}<span class="hint"> &mdash; {{ e.admin_note }}</span>{% endif %}</span>
+      <span><span class="badge {{ {'pending':'badge-info','approved':'badge-ok','rejected':'badge-bad'}[e.status] }}">{{ e.status|capitalize }}</span>
+      {% if e.status == 'pending' %}<form method="POST" action="{{ url_for('hr.delete_activity', entry_id=e.id) }}" style="display:inline"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><button class="btn btn-danger btn-sm" onclick="return confirm('Remove this entry?')">Remove</button></form>{% endif %}</span>
+    </div>
+  {% endfor %}
+</div></div>
+
+<div class="card" style="margin-bottom:18px"><div class="card-header">Weekly report</div><div class="card-body">
+  <form method="POST" action="{{ url_for('hr.report') }}" style="display:grid;gap:8px;max-width:560px">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label>Week starting (Monday) <input type="date" name="week" value="{{ this_week.isoformat() }}" required></label>
+    <textarea name="content_done" rows="3" maxlength="1500" placeholder="Content produced this week (posts, Reels, flyers)" required></textarea>
+    <div style="display:flex;gap:8px"><input type="number" name="enquiries" min="0" placeholder="Enquiries received" style="flex:1"><input type="number" name="leads" min="0" placeholder="Follow-ups done" style="flex:1"></div>
+    <textarea name="sales_notes" rows="2" maxlength="1500" placeholder="Sales and lead notes"></textarea>
+    <div class="hint">Due by the end of the following Monday to count on time. One report per week.</div>
+    <button class="btn btn-primary btn-sm" style="justify-self:start">Submit report</button>
+  </form>
+  {% for r in reports %}<div style="border-top:1px solid #e3e8f2;padding:6px 0" class="small">Week of {{ r.week_start.strftime('%d %b %Y') }} &middot; {{ r.enquiries }} enquiries, {{ r.leads }} follow-ups &middot; submitted {{ r.submitted_at.strftime('%d %b %H:%M') }}</div>{% endfor %}
+</div></div>
+
+<div class="card"><div class="card-header">My payslips</div><div class="card-body">
+  {% if not slips %}<p class="muted">No payslips yet. They appear when the admin closes a month.</p>{% endif %}
+  {% for l in slips %}<div style="border-top:1px solid #e3e8f2;padding:8px 0;display:flex;justify-content:space-between"><span>{{ l.run.month }} &middot; net <b>${{ "%.2f"|format(l.net) }}</b>{% if l.run.status == 'paid' %} <span class="badge badge-ok">Paid</span>{% endif %}</span><a href="{{ url_for('hr.payslip', line_id=l.id) }}">Download PDF</a></div>{% endfor %}
+</div></div>
+{% endblock %}

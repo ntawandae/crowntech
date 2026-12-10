@@ -1,0 +1,35 @@
+{% extends "staff/layout.html" %}
+{% block title %}KPI scorecard{% endblock %}
+{% block content %}
+<h2>KPI scorecard</h2>
+{% if not k %}<p class="muted">No employees yet.</p>{% else %}
+<form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:14px">
+  <select name="user" onchange="this.form.submit()">{% for p in profs %}<option value="{{ p.user_id }}" {{ 'selected' if p.user_id == uid }}>{{ p.user.full_name or p.user.username }}</option>{% endfor %}</select>
+  <input type="hidden" name="month" value="{{ month }}">
+  <a class="btn btn-sm btn-secondary" href="{{ url_for('hr.scorecard', month=prev, user=uid) }}">&lsaquo;</a><b>{{ label }}</b>
+  <a class="btn btn-sm btn-secondary" href="{{ url_for('hr.scorecard', month=nxt, user=uid) }}">&rsaquo;</a>
+</form>
+{% if closed %}<div class="flash-message warning">This month is closed. Reopen it in Payroll to change scores.</div>{% endif %}
+<form method="POST" action="{{ url_for('hr.scorecard_save') }}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="month" value="{{ month }}"><input type="hidden" name="user_id" value="{{ uid }}">
+  <div class="card" style="margin-bottom:14px"><div class="card-body">
+    <label>Sales target for the month ($) <input type="number" name="target" step="0.01" min="0" value="{{ k.target.amount if k.target }}" placeholder="Required for the 15 sales points" style="max-width:260px"></label>
+  </div></div>
+  <div class="table-responsive"><table class="table">
+    <thead><tr><th>Indicator</th><th>Points</th><th>Detail / note</th></tr></thead>
+    <tbody>
+    {% set ns = namespace(area='') %}
+    {% for l in k.lines %}
+      {% if l.area != ns.area %}{% set ns.area = l.area %}<tr><td colspan="3" style="background:#f4f6fb"><b>{{ l.area }}</b></td></tr>{% endif %}
+      <tr><td>{{ l.label }}</td>
+      <td style="white-space:nowrap">{% if l.source == 'auto' %}<b>{{ l.points }}</b> / {{ l.max }} <span class="badge">auto</span>
+        {% else %}<input type="number" name="pts_{{ l.key }}" min="0" max="{{ l.max }}" step="0.5" value="{{ l.points if not l.missing }}" style="width:80px;margin:0" {{ 'disabled' if closed }}> / {{ l.max }}{% endif %}</td>
+      <td>{% if l.source == 'auto' %}<span class="muted small">{{ l.detail }}</span>{% else %}<input type="text" name="note_{{ l.key }}" value="{{ notes.get(l.key, '') }}" maxlength="200" placeholder="Note" style="margin:0" {{ 'disabled' if closed }}>{% endif %}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p><b>Total: {{ k.total }} / 100</b> &middot; Bonus: <b>${{ "%.0f"|format(k.bonus) }}</b>{% if k.missing %} &middot; <span class="muted">still to score: {{ k.missing|join('; ') }}</span>{% endif %}</p>
+  {% if not closed %}<button class="btn btn-primary">Save scores</button>{% endif %}
+</form>
+{% endif %}
+{% endblock %}
