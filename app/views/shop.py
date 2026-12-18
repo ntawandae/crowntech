@@ -200,7 +200,7 @@ def order_for_request(order_number):
     order = Order.query.filter_by(order_number=order_number.upper()).first_or_404()
     token = request.values.get("t", "")
     owner = current_user.is_authenticated and order.user_id == current_user.id
-    staff = current_user.is_authenticated and current_user.role in ("admin", "cashier")
+    staff = current_user.is_authenticated and current_user.role in ("admin", "cashier", "finance")
     import hmac
     if not (owner or staff or (token and hmac.compare_digest(token, order.access_token))):
         abort(404)
@@ -699,6 +699,8 @@ def home_for(user):
         return url_for("admin.admin_dashboard")
     if user.role == "cashier":
         return url_for("cashier.cashier_dashboard")
+    if user.role == "finance":
+        return url_for("finance.overview")
     return url_for("shop.account")
 
 
@@ -832,7 +834,7 @@ def account_login():
             return render_template("shop/login.html"), 429
         from werkzeug.security import check_password_hash
         user = User.query.filter_by(username=email).first()
-        if user and user.role in ("disabled", "system"):
+        if user and (user.is_disabled or user.role == "system"):
             flash("This account is disabled.", "danger")
         elif user and check_password_hash(user.password, request.form.get("password") or ""):
             if user.role == "customer" and not user.email_verified:
@@ -967,7 +969,7 @@ def google_callback():
         ).first()
 
         if user:
-            if user.role in ("disabled", "system"):
+            if user.is_disabled or user.role == "system":
                 flash("This account is disabled.", "danger")
                 return redirect(url_for("shop.account_login"))
 
@@ -984,7 +986,7 @@ def google_callback():
                 username=email
             ).first()
 
-            if user and user.role in ("disabled", "system"):
+            if user and (user.is_disabled or user.role == "system"):
                 flash("This account is disabled.", "danger")
                 return redirect(url_for("shop.account_login"))
 

@@ -1,13 +1,64 @@
-CROWN TECH HUB - UPDATE 6  (changed files only; apply AFTER update 5)
+CROWN TECH HUB - UPDATE 7 (full project)
 
-1. Unzip over your project folder and redeploy on Render. Nothing to delete, nothing new to install,
-   no database changes.
+HOW TO USE
+1. This zip is the WHOLE project. Replace your project folder with it (keep your own .env and database).
+2. Redeploy. On first start the app adds three columns by itself (user.active, expense.category,
+   extra_income.category). Nothing to install, nothing to delete.
+3. Open Finance > Sort expenses once and confirm your old expenses (see "After deploying" below).
 
-WHAT'S IN IT
-- Email now sends through the Alibaba Direct Mail HTTPS API when ALIYUN_DM_ACCESS_KEY_ID is set (no SMTP ports
-  needed). SMTP still works if you prefer it.
-- Admin > Email setup shows the active mode, warns about common mistakes and sends a real test email with a
-  plain-English result. It also shows whether PayPal, Paynow and Google sign-in are configured.
-- docs/EMAIL_SETUP_RENDER.md  - rewritten for the API.
-- docs/PAYPAL_SETUP_RENDER.md - sandbox, Render settings, going live, and a check on whether your PayPal account
-  can receive money.
+WHAT'S NEW
+Permissions
+- app/permissions.py: one table of who may do what. The admin area is locked by default.
+- Reverse sale: admin-only, needs a reason, protected against forged requests, no hand-edited cash balance,
+  removes the delivery-fee income when the last item on a receipt is reversed.
+
+Finance / HR role (one role)
+- Create it under Users. It can sell and quote at the till, record expenses, see cost prices, profit and
+  reports, run attendance/payroll/commission approval, sort expenses, do stock takes.
+- It can NOT reverse sales, approve stock requests, change products or prices, or manage users.
+- It is paid through payroll (basic - absences + commission +/- adjustments). No KPI bonus for this role.
+
+Users
+- Disabling keeps the role (user.active flag). You can't disable yourself. "Last admin" counts working admins.
+- Remove button on disabled users: deleted for good if they have no records, otherwise anonymised
+  ("Former staff #id") so sales, payroll and reports keep working.
+
+Money (Finance menu)
+- Expenses now have a category. Restock and Owner drawings are NOT running costs.
+- Profit and loss: sales - cost of goods sold + other income - running costs - stock lost = net profit.
+- Business value = cash + stock at cost. Reconciliation shows where any change came from, plus a restock
+  check (stock received at cost vs restock cash recorded).
+- Owner investment / drawings can be recorded (Finance > Sort expenses) without touching profit.
+- Add stock: optional "cost per item" keeps the product's cost price as a weighted average.
+- Stock take page: enter counted quantities; shortages count against profit as stock lost.
+- Stock value page: every product at cost and at shop price.
+- Marking a payroll month as paid adds one "Payroll" expense (so don't also record salaries by hand).
+- Dashboard: new tiles (restock, running costs, net profit) and a corrected net profit.
+
+AFTER DEPLOYING
+- Finance > Sort expenses: old entries start "Not sorted". Entries that look like stock purchases are
+  pre-selected as Restock; confirm and Save. Until sorted they count as running costs.
+- Check product cost prices (Finance > Stock value flags products with none).
+- Salaries you already recorded by hand as expenses: set their category to Payroll.
+
+TESTS (no Flask needed): python tests/test_permissions.py ; python tests/test_finance.py
+
+
+=====================================================================
+ADDED: DAY-END CASH-UP (each cashier has their own drawer)
+=====================================================================
+Cashier  > "Close my till" (Records menu)
+  - Count your drawer and enter it. You do NOT see the expected figure first (blind count).
+  - After saving you see: expected, counted, and Matches / Short by / Over by. It cannot be edited.
+  - Then enter how much you hand over (0 if none). What stays in the drawer is next close's opening float.
+  - Closing more than once a day is fine. A forgotten day simply rolls into the next close.
+Finance / Admin  > Money > "Cash-ups"
+  - Per person, last 30 days: closes, total short, total over, last close, net cash since then.
+  - Confirm handovers by entering the amount actually received. A difference is flagged.
+  - Nobody can confirm their own handover.
+Expected cash = float left at last close + cash sales + extra income - expenses (all entered by that person).
+New database table "cash_up" is created automatically on start.
+Known limits:
+  - A sale reversed later, from a period already closed, is not taken off that cashier's drawer.
+  - Cash taken in person for an online order marked paid by staff is not in anyone's expected cash.
+Tests: tests/test_cashup.py

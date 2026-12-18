@@ -1,0 +1,41 @@
+{% extends "staff/layout.html" %}
+{% block title %}Stock value{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Stock value</h1>
+    <p>What is on the shelves right now, at what it cost you.</p>
+  </div>
+</div>
+
+<div class="kpis">
+  <div class="kpi kpi-gold"><small>Stock at cost</small><strong>{{ totals.value|money }}</strong></div>
+  <div class="kpi kpi-green"><small>If all sold at shop prices</small><strong>{{ totals.retail|money }}</strong></div>
+  <div class="kpi kpi-violet"><small>Profit waiting in stock</small><strong>{{ totals.margin|money }}</strong></div>
+  <div class="kpi kpi-blue"><small>Items on hand</small><strong>{{ totals.qty }}</strong></div>
+</div>
+
+<input type="text" id="filter" placeholder="Search products" aria-label="Search products" style="max-width:280px;margin-bottom:12px"
+       oninput="var q=this.value.toLowerCase();document.querySelectorAll('#rows tr').forEach(function(r){r.style.display=r.textContent.toLowerCase().indexOf(q)>-1?'':'none'})">
+<div class="table-responsive">
+  <table class="table table-striped">
+    <thead><tr><th>Product</th><th style="text-align:right">Qty</th><th style="text-align:right">Cost each</th><th style="text-align:right">Value at cost</th><th style="text-align:right">Price</th><th style="text-align:right">Profit if sold</th></tr></thead>
+    <tbody id="rows">
+    {% for r in rows %}
+      <tr>
+        <td>{{ r.product.name }}{% if r.product.brand %} <span class="muted small">{{ r.product.brand }}</span>{% endif %}
+            {% if r.cost <= 0 %}<span class="badge badge-warn">no cost price</span>{% elif r.price < r.cost %}<span class="badge badge-bad">priced below cost</span>{% endif %}</td>
+        <td style="text-align:right">{{ r.qty }}</td>
+        <td style="text-align:right">{{ r.cost|money }}</td>
+        <td style="text-align:right">{{ r.value|money }}</td>
+        <td style="text-align:right">{{ r.price|money }}</td>
+        <td style="text-align:right">{{ r.margin|money }}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="muted">No products yet.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+<p class="muted small">Products with no cost price show as worth nothing, which understates your stock value and overstates profit when they sell. Fix them under Products.</p>
+{% endblock %}

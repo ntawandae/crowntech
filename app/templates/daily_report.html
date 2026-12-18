@@ -97,7 +97,7 @@
                         <tbody>
                             {% for expense in expenses.items %}
                             <tr>
-                                <td>{{ expense.description }}</td>
+                                <td>{{ expense.description }} <span class="badge">{{ expense_label(expense.category) }}</span></td>
                                 <td>${{ "%.2f"|format(expense.amount) }}</td>
                                 <td>{{ expense.timestamp.strftime('%H:%M:%S') }}</td>
                             </tr>

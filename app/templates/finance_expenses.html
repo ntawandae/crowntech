@@ -1,0 +1,85 @@
+{% extends "staff/layout.html" %}
+{% block title %}Sort expenses{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Sort expenses</h1>
+    <p>Say what each expense was for. Stock purchases and owner money are left out of profit.</p>
+  </div>
+</div>
+
+{% if unsorted_count %}
+<div class="flash-message warning" style="margin-bottom:14px">
+  <strong>{{ unsorted_count }} expense(s) worth {{ unsorted_total|money }} are not sorted yet.</strong>
+  Entries that look like stock purchases are pre-selected as "Restock" below. Nothing changes until you press Save.
+</div>
+{% endif %}
+
+<form method="GET" class="ov-filters" action="{{ url_for('finance.expenses') }}">
+  <select name="show" aria-label="Show">
+    <option value="unsorted" {{ 'selected' if show == 'unsorted' }}>Not sorted yet</option>
+    <option value="all" {{ 'selected' if show == 'all' }}>Everything</option>
+    {% for key, label in expense_categories %}<option value="{{ key }}" {{ 'selected' if show == key }}>{{ label }}</option>{% endfor %}
+  </select>
+  <input type="month" name="month" value="{{ month }}" aria-label="Month">
+  <div class="ov-btns"><button type="submit" class="btn-xs">Show</button></div>
+</form>
+
+<form method="POST" action="{{ url_for('finance.expenses_save') }}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="next" value="{{ request.full_path }}">
+  <div class="table-responsive">
+    <table class="table">
+      <thead><tr><th>Date</th><th>Description</th><th style="text-align:right">Amount</th><th>Category</th></tr></thead>
+      <tbody>
+      {% for e in rows.items %}
+        <tr>
+          <td>{{ e.timestamp.strftime('%Y-%m-%d') }}</td>
+          <td>{{ e.description }}</td>
+          <td style="text-align:right">{{ e.amount|money }}</td>
+          <td>
+            <select name="cat_{{ e.id }}" aria-label="Category for {{ e.description }}">
+              {% if not e.category and e.id not in suggested %}<option value="" selected>Choose...</option>{% endif %}
+              {% for key, label in expense_categories %}
+                <option value="{{ key }}" {{ 'selected' if e.category == key or (not e.category and key == 'restock' and e.id in suggested) }}>{{ label }}</option>
+              {% endfor %}
+            </select>
+            {% if not e.category and e.id in suggested %}<span class="badge badge-info">looks like stock</span>{% endif %}
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="4" class="muted">Nothing to show here.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% if rows.items %}<button type="submit" class="btn btn-primary">Save categories on this page</button>{% endif %}
+  <span class="muted small" style="margin-left:10px">Rows left on "Choose..." stay unsorted.</span>
+</form>
+
+{% if rows.pages > 1 %}
+<p style="margin-top:14px">
+  {% if rows.has_prev %}<a href="{{ url_for('finance.expenses', show=show, month=month, page=rows.prev_num) }}">&larr; Newer</a>{% endif %}
+  Page {{ rows.page }} of {{ rows.pages }}
+  {% if rows.has_next %}<a href="{{ url_for('finance.expenses', show=show, month=month, page=rows.next_num) }}">Older &rarr;</a>{% endif %}
+</p>
+{% endif %}
+
+<section class="card" style="margin-top:24px">
+  <div class="card-header">Owner money</div>
+  <div class="card-body">
+    <p class="muted small">Money you put into the business, or take out for yourself. It changes the cash balance but is never counted as profit or as a cost.</p>
+    <form method="POST" action="{{ url_for('finance.owner_money') }}" class="once">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+      <label>What happened?</label>
+      <select name="kind" required>
+        <option value="investment">I put money into the business (investment)</option>
+        <option value="drawing">I took money out for myself (drawings)</option>
+      </select>
+      <label>Amount</label><input type="number" step="0.01" min="0.01" name="amount" required>
+      <label>Note (optional)</label><input type="text" name="note" maxlength="150" placeholder="e.g. paid supplier from my own pocket">
+      <button type="submit" class="btn btn-primary">Record</button>
+    </form>
+  </div>
+</section>
+{% endblock %}

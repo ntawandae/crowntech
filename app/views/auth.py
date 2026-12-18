@@ -4,6 +4,7 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from ..models import User, UserProfile
 from ..services import storage as cloud
 from .. import db
+from ..permissions import can
 from ..security import verify_csrf, clear_failures, client_key, record_failure, safe_next, throttled
 from werkzeug.utils import secure_filename
 import mimetypes
@@ -27,7 +28,7 @@ def login():
             return render_template('login.html'), 429
 
         user = User.query.filter_by(username=email).first()
-        if user and user.role in ("disabled", "system"):
+        if user and (user.is_disabled or user.role == "system"):
             flash("Account is disabled.", "danger")
             return redirect(url_for("auth.login"))
         if user and check_password_hash(user.password, password):
@@ -46,6 +47,8 @@ def _home_for(user):
         return url_for('admin.admin_dashboard')
     if user.role == 'cashier':
         return url_for('cashier.cashier_dashboard')
+    if user.role == 'finance':
+        return url_for('finance.overview')
     return url_for('shop.account')
 
 
@@ -187,7 +190,7 @@ def remove_contract_file(stored_name):
 @login_required
 def contract(user_id):
     """Only the contract's owner or an admin may open it."""
-    if current_user.id != user_id and current_user.role != "admin":
+    if current_user.id != user_id and not can(current_user, "users.manage"):
         abort(403)
     profile = UserProfile.query.filter_by(user_id=user_id).first_or_404()
     if not profile.contract_file:

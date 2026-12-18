@@ -16,7 +16,7 @@ from flask import current_app, redirect, send_file
 from sqlalchemy import func
 
 from .. import db
-from ..models import (ActivityEntry, AttendanceRecord, CommissionClaim, Holiday, ManagerScore, MonthlyTarget,
+from ..models import (ActivityEntry, AttendanceRecord, CommissionClaim, Expense, Holiday, ManagerScore, MonthlyTarget,
                       PayProfile, PayrollAdjustment, PayrollClaimLink, PayrollLine, PayrollRun, PayrollSetting,
                       Sale, User, WeeklyReport)
 from ..utils.timeutil import zim_now, zim_today
@@ -126,11 +126,15 @@ def money(x):
 
 
 # ---------------------------------------------------------------- people
+PAID_ROLES = ("cashier", "finance")   # who is on payroll
+KPI_ROLES = ("cashier",)              # KPI scoring (sales target, posts, reels...) is for sales staff only
+
+
 def ensure_profiles():
-    """Every cashier gets a pay profile the first time anyone looks."""
+    """Every cashier and finance/HR staff member gets a pay profile the first time anyone looks."""
     have = {p.user_id for p in PayProfile.query.all()}
     added = False
-    for u in User.query.filter_by(role="cashier").all():
+    for u in User.query.filter(User.role.in_(PAID_ROLES)).all():
         if u.id not in have:
             db.session.add(PayProfile(user_id=u.id, basic_salary=num("default_basic")))
             added = True
@@ -138,9 +142,10 @@ def ensure_profiles():
         db.session.commit()
 
 
-def employees(active_only=True):
+def employees(active_only=True, kpi_only=False):
     ensure_profiles()
-    q = PayProfile.query.join(User, User.id == PayProfile.user_id).filter(User.role == "cashier")
+    roles = KPI_ROLES if kpi_only else PAID_ROLES
+    q = PayProfile.query.join(User, User.id == PayProfile.user_id).filter(User.role.in_(roles))
     if active_only:
         q = q.filter(PayProfile.active.is_(True))
     return q.order_by(User.full_name).all()
@@ -450,7 +455,12 @@ def compute(user_id, month):
     basic = round(full * len(emp_days) / len(wd_all), 2) if wd_all else 0.0
     daily = full / len(wd_all) if wd_all else 0.0
     ded = min(basic, round(daily * (att["notified"] + 2 * att["unnotified"]), 2))
-    k = kpi(user_id, month)
+    employee = db.session.get(User, user_id)
+    if employee is not None and employee.role not in KPI_ROLES:
+        # finance/HR staff are paid basic - absences + commission +/- adjustments, with no KPI bonus
+        k = {"lines": [], "total": 0.0, "bonus": 0.0, "missing": [], "target": None, "attendance": att}
+    else:
+        k = kpi(user_id, month)
 
     end = datetime.combine(last, time.max)
     paid = {l.claim_id for l in PayrollClaimLink.query.all()}
@@ -527,9 +537,19 @@ def reopen(run):
     db.session.commit()
 
 
-def mark_paid(run):
+def mark_paid(run, user=None):
+    """Mark a closed month as paid and book the money that left as one "Payroll" expense (counted once)."""
+    if run.status == "paid":
+        return
     run.status, run.paid_at = "paid", zim_now()
+    total = round(sum(float(l.net or 0) for l in run.lines), 2)
+    if total > 0:
+        db.session.add(Expense(description=f"Payroll {run.month}", amount=total, category="payroll",
+                               recorded_by=user.id if user is not None else None, timestamp=run.paid_at))
     db.session.commit()
+    if total > 0:
+        from .pos import recompute_day
+        recompute_day(run.paid_at.date())
 
 
 def add_adjustment(user_id, month, label, amount, admin):

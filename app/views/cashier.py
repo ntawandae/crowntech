@@ -7,6 +7,8 @@ import logging
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from xhtml2pdf import pisa
+from ..permissions import requires
+from ..services import finance
 from ..models import Product, Sale, db, StockRequest, DefectRequests, Expense, QuotationItem, Quotation, Receipt, ExtraIncome, DailyCashBalance
 from sqlalchemy import func
 from flask import current_app
@@ -30,14 +32,8 @@ cashier_bp = Blueprint('cashier', __name__, url_prefix='/cashier')
 # Records are checked for repeats and saved one at a time, so a double-click can't slip two copies through.
 _record_lock = threading.Lock()
 
-# Custom decorator for cashier-only access
-def cashier_required(f):
-    @wraps(f)
-    def decorated_function(*args, **kwargs):
-        if current_user.role != 'cashier':
-            abort(403)
-        return f(*args, **kwargs)
-    return decorated_function
+# Till access (cashiers, and finance staff helping at the till) - see app/permissions.py
+cashier_required = requires("till.use")
 
 # ----------------------------------------------------------------------
 # TIMEZONE HELPER – Zimbabwe (UTC+2, no DST)
@@ -532,6 +528,10 @@ def record_expense():
         if not description or amount <= 0:
             flash("Please provide valid expense details.", "warning")
             return redirect(url_for('cashier.cashier_dashboard'))
+        category = finance.valid_expense_category(request.form.get('category'), finance.CASHIER_EXPENSE_KEYS)
+        if not category:
+            flash("Choose what the expense was for.", "warning")
+            return redirect(url_for('cashier.cashier_dashboard'))
         with _record_lock:
             if not request.form.get('confirm_duplicate'):
                 dup = pos.find_recent_duplicate_entry(Expense, description, amount)
@@ -540,6 +540,7 @@ def record_expense():
             expense = Expense(
                 description=description,
                 amount=amount,
+                category=category,
                 recorded_by=current_user.id,
                 timestamp=get_zim_now()   # ← Zimbabwe time
             )
@@ -570,6 +571,7 @@ def record_income():
             income = ExtraIncome(
                 description=description,
                 amount=amount,
+                category="other",
                 recorded_by=current_user.id,
                 timestamp=get_zim_now()   # ← Zimbabwe time
             )
@@ -843,3 +845,50 @@ def edit_quotation(quotation_id):
     return render_template('quotations.html', products=products, quotations=mine,
                            edit=quotes.quotation_edit_payload(quotation), edit_id=quotation.id,
                            edit_number=quotation.quotation_number)
+
+# ----------------------------------------------------------------------
+# Till close (cash-up): blind count, then handover to finance / admin
+# ----------------------------------------------------------------------
+@cashier_bp.route('/cashup', methods=['GET', 'POST'])
+@login_required
+@cashier_required
+def cashup():
+    from ..models import CashUp
+    from ..services import cashup as cashup_svc
+    from ..security import verify_csrf
+    if request.method == 'POST':
+        verify_csrf()
+        raw = (request.form.get('counted') or '').strip().replace(',', '')
+        try:
+            row = cashup_svc.close_till(current_user, raw, request.form.get('note'))
+        except cashup_svc.CashUpError as e:
+            flash(str(e), 'danger')
+            return redirect(url_for('cashier.cashup'))
+        flash('Till closed. Now record what you hand over.', 'success')
+        return redirect(url_for('cashier.cashup', just=row.id))
+    history = (CashUp.query.filter_by(user_id=current_user.id)
+               .order_by(CashUp.until.desc(), CashUp.id.desc()).limit(30).all())
+    since, opening = cashup_svc.period_for(current_user.id)
+    just = request.args.get('just', type=int)
+    latest = history[0] if history else None
+    return render_template('cashier_cashup.html', history=history, latest=latest, just=just,
+                           since=since, opening=opening, label=cashup_svc.variance_label)
+
+
+@cashier_bp.route('/cashup/<int:cashup_id>/handover', methods=['POST'])
+@login_required
+@cashier_required
+def cashup_handover(cashup_id):
+    from ..models import CashUp
+    from ..services import cashup as cashup_svc
+    from ..security import verify_csrf
+    verify_csrf()
+    row = db.session.get(CashUp, cashup_id) or abort(404)
+    raw = (request.form.get('handed_over') or '').strip().replace(',', '')
+    try:
+        cashup_svc.record_handover(row, current_user, raw if raw else None)
+    except cashup_svc.CashUpError as e:
+        flash(str(e), 'danger')
+    else:
+        flash('Handover recorded. Finance will confirm when they receive it.', 'success')
+    return redirect(url_for('cashier.cashup'))

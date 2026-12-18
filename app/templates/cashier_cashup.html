@@ -1,0 +1,60 @@
+{% extends "staff/layout.html" %}
+{% block title %}Close till{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Close my till</h1>
+    <p>Count the cash in your drawer and enter it. The system shows what it expected only after you save.</p>
+  </div>
+</div>
+
+{% if latest and latest.id == just %}
+<div class="card" style="padding:16px;margin-bottom:16px">
+  <h3 style="margin:0 0 8px">Result: {{ label(latest.variance) }}</h3>
+  <p class="muted" style="margin:0">Expected {{ '%.2f'|format(latest.expected) }} &middot; You counted {{ '%.2f'|format(latest.counted) }}</p>
+</div>
+{% endif %}
+
+<div class="card" style="padding:16px;margin-bottom:16px">
+  <form method="POST" action="{{ url_for('cashier.cashup') }}" onsubmit="return confirm('Save this count? It cannot be changed afterwards.');">
+    <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+    <label for="counted"><strong>Cash counted in my drawer</strong></label>
+    <input type="text" inputmode="decimal" id="counted" name="counted" required placeholder="0.00" style="max-width:220px;margin:6px 0">
+    <input type="text" name="note" maxlength="200" placeholder="Note (optional)" aria-label="Note" style="max-width:360px;margin:6px 0">
+    <div><button type="submit" class="btn btn-primary">Close till</button></div>
+    <p class="muted small" style="margin-top:8px">Counting from {{ since.strftime('%a %d %b, %H:%M') }}{% if opening %} &middot; {{ '%.2f'|format(opening) }} was left in the drawer last time{% endif %}.</p>
+  </form>
+</div>
+
+<h3>My recent closes</h3>
+<div class="table-responsive">
+<table class="table table-striped">
+  <thead><tr><th>When</th><th style="text-align:right">Expected</th><th style="text-align:right">Counted</th><th>Result</th><th>Handover</th></tr></thead>
+  <tbody>
+  {% for r in history %}
+    <tr>
+      <td>{{ r.until.strftime('%d %b %H:%M') }}</td>
+      <td style="text-align:right">{{ '%.2f'|format(r.expected) }}</td>
+      <td style="text-align:right">{{ '%.2f'|format(r.counted) }}</td>
+      <td>{{ label(r.variance) }}</td>
+      <td>
+        {% if r.received_at %}
+          Confirmed {{ '%.2f'|format(r.received_amount) }}
+        {% elif r.handed_over is not none %}
+          {{ '%.2f'|format(r.handed_over) }} handed over, waiting for confirmation
+        {% else %}
+          <form method="POST" action="{{ url_for('cashier.cashup_handover', cashup_id=r.id) }}" style="display:flex;gap:6px">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="text" inputmode="decimal" name="handed_over" required placeholder="Amount (0 if none)" aria-label="Handed over" style="max-width:150px">
+            <button type="submit" class="btn btn-sm">Save</button>
+          </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="5" class="muted">No closes yet.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

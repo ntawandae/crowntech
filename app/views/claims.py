@@ -8,6 +8,7 @@ from flask_login import current_user, login_required
 
 from .. import db
 from ..models import ClaimProof, CommissionClaim, Receipt
+from ..permissions import can, requires
 from ..security import protect_blueprint
 from ..services import claims as svc
 from ..utils.timeutil import zim_now
@@ -19,20 +20,8 @@ STATUS_LABELS = {"needs_proof": ("Needs proof", "badge-warn"), "pending": ("With
                  "approved": ("Approved", "badge-ok"), "rejected": ("Rejected", "badge-bad")}
 
 
-def _role_required(role):
-    def deco(f):
-        @wraps(f)
-        @login_required
-        def inner(*args, **kwargs):
-            if current_user.role != role:
-                abort(403)
-            return f(*args, **kwargs)
-        return inner
-    return deco
-
-
-cashier_only = _role_required("cashier")
-admin_only = _role_required("admin")
+cashier_only = requires("claims.submit")   # staff who submit their own commission claims
+admin_only = requires("claims.review")     # whoever approves them
 
 
 def _own_claim(claim_id):
@@ -170,7 +159,7 @@ def settings():
 @login_required
 def proof_file(proof_id):
     proof = db.session.get(ClaimProof, proof_id) or abort(404)
-    if current_user.role != "admin" and proof.claim.employee_id != current_user.id:
+    if not can(current_user, "claims.review") and proof.claim.employee_id != current_user.id:
         abort(403)
     resp = svc.proof_response(proof)
     if resp is None:

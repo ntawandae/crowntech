@@ -285,7 +285,7 @@ def complete_sale(lines, user, pricing, customer=None, delivery_address=None, qu
         #    existing report and the cash balance pick it up without changes
         if pricing["delivery_fee"] > 0:
             db.session.add(ExtraIncome(
-                description=f"Delivery fee - {number}", amount=float(pricing["delivery_fee"]),
+                description=f"Delivery fee - {number}", category="delivery", amount=float(pricing["delivery_fee"]),
                 recorded_by=user.id, timestamp=ts))
 
         if quotation is not None:

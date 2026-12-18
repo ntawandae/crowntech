@@ -9,7 +9,7 @@ db = SQLAlchemy()
 login_manager = LoginManager()
 login_manager.login_view = "auth.login"
 
-STAFF_ROLES = ("admin", "cashier")
+STAFF_ROLES = ("admin", "cashier", "finance")
 
 
 def create_app(config_object=None):
@@ -33,6 +33,12 @@ def create_app(config_object=None):
     from .services.photos import photo_src
     app.jinja_env.globals["photo_src"] = photo_src      # {{ photo_src(filename, 'card') }} in any template
 
+    from .services import finance as finance_rules      # expense categories for forms and badges
+    app.jinja_env.globals.update(
+        expense_categories=finance_rules.EXPENSE_CATEGORIES,
+        cashier_expense_categories=tuple(c for c in finance_rules.EXPENSE_CATEGORIES if c[0] in finance_rules.CASHIER_EXPENSE_KEYS),
+        expense_label=finance_rules.expense_label, income_label=finance_rules.income_label)
+
     from .models import User
 
     @login_manager.user_loader
@@ -40,7 +46,7 @@ def create_app(config_object=None):
         user = db.session.get(User, int(user_id))
         # Disabled staff and the internal system account lose access immediately,
         # even if they still have an open session.
-        if user and user.role in ("disabled", "system"):
+        if user and (user.is_disabled or user.role == "system"):
             return None
         return user
 
@@ -51,6 +57,7 @@ def create_app(config_object=None):
     from .views.staff_orders import staff_orders_bp
     from .views.claims import claims_bp
     from .views.hr import hr_bp
+    from .views.finance import finance_bp
 
     app.register_blueprint(shop_bp)                                   # public storefront at /
     app.register_blueprint(auth_bp, url_prefix="/auth")               # staff + shared login
@@ -58,9 +65,11 @@ def create_app(config_object=None):
     app.register_blueprint(cashier_bp, url_prefix="/cashier")
     app.register_blueprint(staff_orders_bp, url_prefix="/staff/orders")
     app.register_blueprint(claims_bp)                                 # commission claims (urls start /claims)
+    app.register_blueprint(finance_bp, url_prefix="/finance")          # profit and loss, expense sorting, stock value, stock take
     app.register_blueprint(hr_bp)                                     # my work, attendance, KPI scorecard, payroll (/hr)
 
     from .security import csrf_token
+    from .permissions import can
 
     @app.template_filter("money")
     def money(value):
@@ -104,7 +113,7 @@ def create_app(config_object=None):
         if current_user.is_authenticated and current_user.role in STAFF_ROLES:
             from .models import Order
             pending = Order.query.filter(Order.status.in_(["paid", "reserved"])).count()
-            if current_user.role == "admin":
+            if current_user.role in ("admin", "finance"):
                 from .models import CommissionClaim
                 from .models import ActivityEntry
                 pending_claims = CommissionClaim.query.filter_by(status="pending").count()
@@ -120,6 +129,7 @@ def create_app(config_object=None):
         return {
             "nav_categories": nav_cats,
             "csrf_token": csrf_token,
+            "can": lambda permission: can(current_user, permission),   # {% if can("reports.view") %} in templates
             "biz": {
                 "name": app.config["BUSINESS_NAME"],
                 "address": app.config["BUSINESS_ADDRESS"],

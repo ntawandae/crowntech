@@ -49,13 +49,16 @@
                         <td>{{ sale.cashier.username }}</td>
                         <td>{{ sale.timestamp.strftime('%Y-%m-%d %H:%M') }}</td>
                         <td>
+                            {% if can('sales.reverse') %}
                             <form action="{{ url_for('admin.reverse_sale', sale_id=sale.id) }}" method="POST" style="display:inline;">
-                                <input type="text" name="reason" placeholder="Reason (optional)" class="form-control-sm" style="width:130px;">
+                                <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                                <input type="text" name="reason" placeholder="Reason (required)" required minlength="3" maxlength="255" class="form-control-sm" style="width:130px;">
                                 <button type="submit" class="btn-danger"
                                     onclick="return confirm('Are you sure you want to reverse this sale?');">
                                     Reverse
                                 </button>
                             </form>
+                            {% endif %}
                         </td>
                     </tr>
                     {% endfor %}

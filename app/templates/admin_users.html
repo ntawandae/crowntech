@@ -24,12 +24,12 @@
             <tbody>
                 {% for user in users %}
                 {% set profile = user.profile %}
-                <tr class="{% if user.role == 'disabled' %}disabled{% endif %}">
+                <tr class="{% if user.is_disabled %}disabled{% endif %}">
                     <td>{{ user.full_name }}</td>
                     <td>{{ user.username }}</td>
-                    <td>{{ user.role | capitalize }}</td>
+                    <td>{{ 'Finance / HR' if user.role == 'finance' else user.role | capitalize }}</td>
                     <td>
-                        {% if user.role == 'disabled' %}
+                        {% if user.is_disabled %}
                             <strong style="color:#dc2626;">Disabled</strong>
                         {% elif profile and not profile.editable %}
                             <span style="color:#f59e0b;">Locked</span>
@@ -57,11 +57,20 @@
                         </form>
 
                         <!-- Enable / Disable -->
-                        {% if not (user.role == 'admin' and users|selectattr('role','equalto','admin')|list|length == 1) %}
+                        {% if not (user.role == 'admin' and not user.is_disabled and active_admins == 1) and user.id != current_user.id %}
                         <form action="{{ url_for('admin.toggle_user', user_id=user.id) }}" method="POST" style="display:inline;">
                             <button type="submit" class="btn btn-danger">
-                                {{ 'Enable' if user.role == 'disabled' else 'Disable' }}
+                                {{ 'Enable' if user.is_disabled else 'Disable' }}
                             </button>
+                        </form>
+                        {% endif %}
+
+                        <!-- Remove a disabled account -->
+                        {% if user.is_disabled and user.id != current_user.id %}
+                        <form action="{{ url_for('admin.delete_user', user_id=user.id) }}" method="POST" style="display:inline;"
+                              onsubmit="return confirm('Remove {{ (user.full_name or user.username)|e }}?\n\nIf they have no records the account is deleted for good. If they have sales, payroll or other records, the sign-in and personal details are removed and the records stay under Former staff.');">
+                            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+                            <button type="submit" class="btn btn-danger">Remove</button>
                         </form>
                         {% endif %}
                     </td>
@@ -81,6 +90,7 @@
                 <input type="password" name="password" placeholder="Initial Password" required style="width:100%;">
                 <select name="role" required style="width:100%;">
                     <option value="cashier">Cashier</option>
+                    <option value="finance">Finance / HR</option>
                     <option value="admin">Admin</option>
                 </select>
                 <div class="modal-buttons">
@@ -105,6 +115,7 @@
                     <label for="editRole">Role</label>
                     <select id="editRole" name="role" style="width:100%;">
                         <option value="cashier">Cashier</option>
+                        <option value="finance">Finance / HR</option>
                         <option value="admin">Admin</option>
                     </select>
                 </div>
@@ -157,7 +168,7 @@
             const roleSel = document.getElementById('editRole');
             const note = document.getElementById('editNote');
             note.textContent = '';
-            if (data.role === 'disabled') {
+            if (data.disabled) {
                 roleWrap.style.display = 'none';
                 roleSel.disabled = true;
                 note.textContent = 'This account is disabled. Enable it first if you want to change its role.';

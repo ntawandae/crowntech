@@ -15,6 +15,13 @@ NEW_COLUMNS = {
         ("must_change_password", "BOOLEAN DEFAULT {FALSE}"),
         ("google_sub", "VARCHAR(64)"),
         ("phone", "VARCHAR(30)"),
+        ("active", "BOOLEAN DEFAULT {TRUE}"),                   # staff on/off switch; keeps the role when off
+    ],
+    "expense": [
+        ("category", "VARCHAR(30)"),
+    ],
+    "extra_income": [
+        ("category", "VARCHAR(30)"),
     ],
     "receipt": [
         ("discount", "FLOAT DEFAULT 0"),

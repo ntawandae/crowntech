@@ -1,0 +1,43 @@
+{% extends "staff/layout.html" %}
+{% block title %}Stock take{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Stock take</h1>
+    <p>Count what is really on the shelves and enter it. Only the boxes you fill in are changed.</p>
+  </div>
+</div>
+
+<div class="flash-message info" style="margin-bottom:14px">
+  A shortage is recorded as stock lost and counts against profit at cost price. A surplus is recorded as a correction. Every change goes into the stock ledger with your name.
+</div>
+
+<form method="POST" action="{{ url_for('finance.stock_take') }}" onsubmit="return confirm('Save these counts? The system quantities will be changed.');">
+  <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+  <div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+    <input type="text" id="filter" placeholder="Search products" aria-label="Search products" style="max-width:260px"
+           oninput="var q=this.value.toLowerCase();document.querySelectorAll('#rows tr').forEach(function(r){r.style.display=r.textContent.toLowerCase().indexOf(q)>-1?'':'none'})">
+    <input type="text" name="note" maxlength="100" placeholder="Note (optional), e.g. December count" aria-label="Note" style="max-width:300px">
+  </div>
+  <div class="table-responsive">
+    <table class="table table-striped">
+      <thead><tr><th>Product</th><th style="text-align:right">In the system</th><th>Counted</th></tr></thead>
+      <tbody id="rows">
+      {% for p in products %}
+        <tr>
+          <td>{{ p.name }}{% if p.brand %} <span class="muted small">{{ p.brand }}</span>{% endif %}</td>
+          <td style="text-align:right">{{ p.quantity }}</td>
+          <td>
+            <input type="hidden" name="expected_{{ p.id }}" value="{{ p.quantity }}">
+            <input type="number" name="count_{{ p.id }}" min="0" step="1" inputmode="numeric" style="width:100px" aria-label="Counted {{ p.name }}">
+          </td>
+        </tr>
+      {% else %}
+        <tr><td colspan="3" class="muted">No products yet.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <button type="submit" class="btn btn-primary">Save counts</button>
+</form>
+{% endblock %}

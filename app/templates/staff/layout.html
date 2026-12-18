@@ -33,6 +33,7 @@
 </defs></svg>
 
 {% set nav_admin = current_user.role == 'admin' %}
+{% set nav_fin = current_user.role == 'finance' %}
 {% set nav_ep = request.endpoint or '' %}
 {% set nav_view = request.args.get('view') or request.form.get('view') or '' %}
 {% macro item(href, icon, label, active, badge=0) %}
@@ -40,9 +41,9 @@
 {% endmacro %}
 
 <aside class="sidebar" id="sidebar" aria-label="Main navigation">
-  <a class="side-brand" href="{{ url_for('admin.admin_dashboard') if nav_admin else url_for('cashier.cashier_dashboard') }}">
+  <a class="side-brand" href="{{ url_for('admin.admin_dashboard') if nav_admin else (url_for('finance.overview') if nav_fin else url_for('cashier.cashier_dashboard')) }}">
     <img src="{{ url_for('static', filename='images/cth_mark.png') }}" alt="">
-    <span><strong>{{ biz.name }}</strong><small>{{ 'ADMIN' if nav_admin else 'CASHIER' }}</small></span>
+    <span><strong>{{ biz.name }}</strong><small>{{ 'ADMIN' if nav_admin else ('FINANCE / HR' if nav_fin else 'CASHIER') }}</small></span>
   </a>
   <nav class="side-nav">
   {% if nav_admin %}
@@ -57,8 +58,13 @@
     {{ item(url_for('admin.admin_dashboard', view='stock'), 'plus', 'Add stock', nav_ep == 'admin.admin_dashboard' and nav_view == 'stock') }}
     {{ item(url_for('admin.stock_requests_page'), 'inbox', 'Requests', nav_ep == 'admin.stock_requests_page' or (nav_ep == 'admin.admin_dashboard' and nav_view in ('requests', 'defects'))) }}
     {{ item(url_for('admin.stock_audit'), 'clip', 'Stock audit', nav_ep == 'admin.stock_audit') }}
+    {{ item(url_for('finance.stock_take'), 'clip', 'Stock take', nav_ep == 'finance.stock_take') }}
     <div class="side-group">Money &amp; people</div>
-    {{ item(url_for('admin.admin_dashboard', view='expenses'), 'wallet', 'Expenses', nav_ep == 'admin.admin_dashboard' and nav_view == 'expenses') }}
+    {{ item(url_for('finance.overview'), 'chart', 'Profit &amp; loss', nav_ep == 'finance.overview') }}
+    {{ item(url_for('admin.admin_dashboard', view='expenses'), 'wallet', 'Record expense', nav_ep == 'admin.admin_dashboard' and nav_view == 'expenses') }}
+    {{ item(url_for('finance.expenses'), 'clip', 'Sort expenses', nav_ep in ('finance.expenses', 'finance.owner_money')) }}
+    {{ item(url_for('finance.stock_value'), 'box', 'Stock value', nav_ep == 'finance.stock_value') }}
+    {{ item(url_for('finance.cashups'), 'till', 'Cash-ups', nav_ep.startswith('finance.cashup')) }}
     {{ item(url_for('admin.users'), 'users', 'Users', nav_ep == 'admin.users') }}
     <div class="side-group">Staff pay</div>
     {{ item(url_for('claims.review'), 'receipt', 'Commission claims', nav_ep.startswith('claims.'), staff_pending_claims) }}
@@ -68,6 +74,32 @@
     {{ item(url_for('hr.payroll_list'), 'wallet', 'Payroll', nav_ep.startswith('hr.payroll')) }}
     {{ item(url_for('hr.settings'), 'users', 'Pay settings', nav_ep.startswith('hr.settings') or nav_ep.startswith('hr.holiday')) }}
     {{ item(url_for('admin.email_setup'), 'inbox', 'Email setup', nav_ep == 'admin.email_setup') }}
+  {% elif nav_fin %}
+    <div class="side-group">Money</div>
+    {{ item(url_for('finance.overview'), 'chart', 'Profit &amp; loss', nav_ep == 'finance.overview') }}
+    {{ item(url_for('admin.view_sales'), 'receipt', 'Sales records', nav_ep == 'admin.view_sales') }}
+    {{ item(url_for('admin.admin_dashboard', view='expenses'), 'wallet', 'Record expense', nav_ep == 'admin.admin_dashboard' and nav_view == 'expenses') }}
+    {{ item(url_for('finance.expenses'), 'clip', 'Sort expenses', nav_ep in ('finance.expenses', 'finance.owner_money')) }}
+    {{ item(url_for('finance.stock_value'), 'box', 'Stock value', nav_ep == 'finance.stock_value') }}
+    {{ item(url_for('finance.stock_take'), 'clip', 'Stock take', nav_ep == 'finance.stock_take') }}
+    {{ item(url_for('admin.stock_audit'), 'clip', 'Stock audit', nav_ep == 'admin.stock_audit') }}
+    {{ item(url_for('finance.cashups'), 'till', 'Cash-ups', nav_ep.startswith('finance.cashup')) }}
+    <div class="side-group">Till</div>
+    {{ item(url_for('cashier.cashier_dashboard'), 'till', 'Point of sale', nav_ep == 'cashier.cashier_dashboard') }}
+    {{ item(url_for('cashier.inventory'), 'clip', 'Inventory', nav_ep == 'cashier.inventory') }}
+    {{ item(url_for('cashier.cashup'), 'till', 'Close my till', nav_ep.startswith('cashier.cashup')) }}
+    {{ item(url_for('cashier.quotations'), 'file', 'Quotations', nav_ep in ('cashier.quotations', 'cashier.edit_quotation')) }}
+    {{ item(url_for('staff_orders.order_list'), 'bag', 'Online orders', nav_ep.startswith('staff_orders.'), staff_pending_orders) }}
+    <div class="side-group">Staff pay</div>
+    {{ item(url_for('claims.review'), 'receipt', 'Commission claims', nav_ep.startswith('claims.') and nav_ep != 'claims.mine', staff_pending_claims) }}
+    {{ item(url_for('hr.review'), 'inbox', 'Content review', nav_ep == 'hr.review', staff_pending_content) }}
+    {{ item(url_for('hr.attendance'), 'clip', 'Attendance', nav_ep == 'hr.attendance') }}
+    {{ item(url_for('hr.scorecard'), 'chart', 'KPI scorecard', nav_ep.startswith('hr.scorecard')) }}
+    {{ item(url_for('hr.payroll_list'), 'wallet', 'Payroll', nav_ep.startswith('hr.payroll')) }}
+    {{ item(url_for('hr.settings'), 'users', 'Pay settings', nav_ep.startswith('hr.settings') or nav_ep.startswith('hr.holiday')) }}
+    <div class="side-group">My work</div>
+    {{ item(url_for('claims.mine'), 'wallet', 'My claims', nav_ep == 'claims.mine') }}
+    {{ item(url_for('hr.me'), 'user', 'My work & pay', nav_ep == 'hr.me') }}
   {% else %}
     <div class="side-group">Till</div>
     {{ item(url_for('cashier.cashier_dashboard'), 'till', 'Point of sale', nav_ep == 'cashier.cashier_dashboard') }}
@@ -77,6 +109,7 @@
     {{ item(url_for('staff_orders.order_list'), 'bag', 'Online orders', nav_ep.startswith('staff_orders.'), staff_pending_orders) }}
     <div class="side-group">Records</div>
     {{ item(url_for('cashier.daily_report'), 'chart', 'Daily report', nav_ep == 'cashier.daily_report') }}
+    {{ item(url_for('cashier.cashup'), 'till', 'Close till', nav_ep.startswith('cashier.cashup')) }}
     {{ item(url_for('cashier.my_requests'), 'inbox', 'My requests', nav_ep == 'cashier.my_requests') }}
     {{ item(url_for('claims.mine'), 'wallet', 'My claims', nav_ep.startswith('claims.')) }}
     {{ item(url_for('hr.me'), 'user', 'My work & pay', nav_ep == 'hr.me') }}
@@ -119,6 +152,11 @@
   <a href="{{ url_for('admin.view_sales') }}" class="{{ 'active' if nav_ep == 'admin.view_sales' }}"><svg class="i"><use href="#i-receipt"/></svg>Sales</a>
   <a href="{{ url_for('staff_orders.order_list') }}" class="{{ 'active' if nav_ep.startswith('staff_orders.') }}"><svg class="i"><use href="#i-bag"/></svg>Orders{% if staff_pending_orders %}<span class="count">{{ staff_pending_orders }}</span>{% endif %}</a>
   <a href="{{ url_for('admin.admin_dashboard', view='products') }}" class="{{ 'active' if nav_ep == 'admin.admin_dashboard' and nav_view == 'products' }}"><svg class="i"><use href="#i-box"/></svg>Products</a>
+{% elif nav_fin %}
+  <a href="{{ url_for('finance.overview') }}" class="{{ 'active' if nav_ep == 'finance.overview' }}"><svg class="i"><use href="#i-chart"/></svg>Money</a>
+  <a href="{{ url_for('cashier.cashier_dashboard') }}" class="{{ 'active' if nav_ep == 'cashier.cashier_dashboard' }}"><svg class="i"><use href="#i-till"/></svg>Till</a>
+  <a href="{{ url_for('cashier.quotations') }}" class="{{ 'active' if nav_ep in ('cashier.quotations', 'cashier.edit_quotation') }}"><svg class="i"><use href="#i-file"/></svg>Quotes</a>
+  <a href="{{ url_for('staff_orders.order_list') }}" class="{{ 'active' if nav_ep.startswith('staff_orders.') }}"><svg class="i"><use href="#i-bag"/></svg>Orders{% if staff_pending_orders %}<span class="count">{{ staff_pending_orders }}</span>{% endif %}</a>
 {% else %}
   <a href="{{ url_for('cashier.cashier_dashboard') }}" class="{{ 'active' if nav_ep == 'cashier.cashier_dashboard' }}"><svg class="i"><use href="#i-till"/></svg>Till</a>
   <a href="{{ url_for('cashier.quotations') }}" class="{{ 'active' if nav_ep in ('cashier.quotations', 'cashier.edit_quotation') }}"><svg class="i"><use href="#i-file"/></svg>Quotes</a>

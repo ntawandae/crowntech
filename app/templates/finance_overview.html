@@ -1,0 +1,125 @@
+{% extends "staff/layout.html" %}
+{% block title %}Profit &amp; loss{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Profit &amp; loss</h1>
+    <p>{{ first.strftime('%d %b %Y') }} to {{ last.strftime('%d %b %Y') }}</p>
+  </div>
+</div>
+
+<form method="GET" class="ov-filters" action="{{ url_for('finance.overview') }}">
+  <select name="period" aria-label="Period" onchange="this.form.querySelector('.custom').style.display = this.value === 'custom' ? 'inline-flex' : 'none'; if (this.value !== 'custom') this.form.submit();">
+    {% for key, label in periods %}<option value="{{ key }}" {{ 'selected' if key == period }}>{{ label }}</option>{% endfor %}
+  </select>
+  <span class="custom" style="display:{{ 'inline-flex' if period == 'custom' else 'none' }};gap:8px;align-items:center">
+    <input type="date" name="from" value="{{ first.isoformat() }}" aria-label="From">
+    <input type="date" name="to" value="{{ last.isoformat() }}" aria-label="To">
+  </span>
+  <div class="ov-btns"><button type="submit" class="btn-xs">View</button></div>
+</form>
+
+{% if r.unsorted_count %}
+<div class="flash-message warning" style="margin-bottom:14px">
+  <strong>{{ r.unsorted_count }} expense(s) worth {{ r.unsorted_amount|money }} are not sorted yet.</strong>
+  Until they are sorted they count as running costs, so profit may look too low if some were really stock purchases.
+  <a href="{{ url_for('finance.expenses', show='unsorted') }}">Sort them now</a>
+</div>
+{% endif %}
+
+<div class="kpis">
+  <div class="kpi kpi-green {{ 'neg' if r.net_profit < 0 }}"><small>Net profit</small><strong>{{ r.net_profit|money }}</strong></div>
+  <div class="kpi kpi-violet"><small>Gross profit ({{ r.gross_margin }}%)</small><strong>{{ r.gross_profit|money }}</strong></div>
+  <div class="kpi kpi-blue {{ 'neg' if r.cash_end < 0 }}"><small>Cash at the end</small><strong>{{ r.cash_end|money }}</strong></div>
+  <div class="kpi kpi-gold"><small>Stock at cost, end</small><strong>{{ r.inv_end|money }}</strong></div>
+  <div class="kpi kpi-teal {{ 'neg' if r.bv_end < 0 }}"><small>Business value (cash + stock)</small><strong>{{ r.bv_end|money }}</strong></div>
+</div>
+
+<div class="grid-2">
+  <section class="card">
+    <div class="card-header">Profit and loss</div>
+    <div class="table-responsive">
+      <table class="table">
+        <tbody>
+          <tr><td>Sales</td><td style="text-align:right">{{ r.revenue|money }}</td></tr>
+          <tr><td class="muted">&minus; Cost of what was sold</td><td style="text-align:right">{{ r.cogs|money }}</td></tr>
+          <tr><td><strong>Gross profit</strong></td><td style="text-align:right"><strong>{{ r.gross_profit|money }}</strong></td></tr>
+          <tr><td>+ Other income (delivery fees and similar)</td><td style="text-align:right">{{ r.other_income|money }}</td></tr>
+          {% for key, amount in r.opex_rows %}
+          <tr><td class="muted">&minus; {{ expense_label(key) }}</td><td style="text-align:right">{{ amount|money }}</td></tr>
+          {% endfor %}
+          {% if not r.opex_rows %}<tr><td class="muted">&minus; Running costs</td><td style="text-align:right">{{ 0|money }}</td></tr>{% endif %}
+          <tr><td class="muted">&minus; Stock lost or corrected (at cost)</td><td style="text-align:right">{{ r.stock_loss|money }}</td></tr>
+          <tr><td><strong>Net profit</strong></td><td style="text-align:right"><strong>{{ r.net_profit|money }}</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="muted small" style="padding:0 16px 14px">Money used to buy stock is <strong>not</strong> a cost here: the stock is still yours and its cost only reaches profit when it is sold. Owner money in and out is not profit or cost either.</p>
+  </section>
+
+  <section class="card">
+    <div class="card-header">Cash and stock</div>
+    <div class="table-responsive">
+      <table class="table">
+        <thead><tr><th></th><th style="text-align:right">Start</th><th style="text-align:right">End</th></tr></thead>
+        <tbody>
+          <tr><td>Cash balance</td><td style="text-align:right">{{ r.cash_start|money }}</td><td style="text-align:right">{{ r.cash_end|money }}</td></tr>
+          <tr><td>Stock at cost{% if not r.inv_exact %} <span class="badge badge-warn" title="Some of this period is from before stock changes were recorded, so stock levels are estimated.">estimate</span>{% endif %}</td><td style="text-align:right">{{ r.inv_start|money }}</td><td style="text-align:right">{{ r.inv_end|money }}</td></tr>
+          <tr><td><strong>Business value</strong></td><td style="text-align:right"><strong>{{ r.bv_start|money }}</strong></td><td style="text-align:right"><strong>{{ r.bv_end|money }}</strong></td></tr>
+          <tr><td>Change over the period</td><td></td><td style="text-align:right"><strong>{{ r.bv_change|money }}</strong></td></tr>
+        </tbody>
+      </table>
+    </div>
+    {% if r.cash_end < 0 %}
+    <p class="muted small" style="padding:0 16px 14px">Cash is below zero because more was spent on stock than the till has taken in (or the difference was paid from outside the till and not recorded). That is not a loss by itself: look at the business value, which includes the stock you now hold.</p>
+    {% endif %}
+  </section>
+</div>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-header">Where the change in business value came from</div>
+  <div class="table-responsive">
+    <table class="table">
+      <tbody>
+        <tr><td>Net profit</td><td style="text-align:right">{{ r.net_profit|money }}</td></tr>
+        <tr><td>+ Owner investment (money put in)</td><td style="text-align:right">{{ r.owner_investment|money }}</td></tr>
+        <tr><td>&minus; Owner drawings (money taken for personal use)</td><td style="text-align:right">{{ r.owner_drawings|money }}</td></tr>
+        <tr><td>+ Stock received at cost &minus; restock cash recorded <span class="muted">(the restock check, below)</span></td><td style="text-align:right">{{ r.restock_gap|money }}</td></tr>
+        <tr><td>+ Not accounted for</td><td style="text-align:right">{{ r.unexplained|money }}</td></tr>
+        <tr><td><strong>= Change in business value</strong></td><td style="text-align:right"><strong>{{ r.bv_change|money }}</strong></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div style="padding:0 16px 14px" class="small">
+    {% if r.unexplained|abs < 1 %}
+      <span class="badge badge-ok">Adds up</span> Every dollar of the change is explained by the lines above.
+    {% else %}
+      <span class="badge badge-warn">{{ r.unexplained|money }} not accounted for</span>
+      <span class="muted">Usual causes: a cost price was edited (it revalues all stock), stock was added or removed without being recorded, an online order's stock was taken before it was paid, or a cash entry is missing. Do a <a href="{{ url_for('finance.stock_take') }}">stock take</a> and check recent cost price changes.</span>
+    {% endif %}
+  </div>
+</section>
+
+<section class="card" style="margin-top:18px">
+  <div class="card-header">Restock check</div>
+  <div class="card-body">
+    <div class="grid-3">
+      <div><div class="muted small">Cash recorded as restock</div><strong style="font-size:1.3rem">{{ r.restock_cash|money }}</strong></div>
+      <div><div class="muted small">Stock received (at cost)</div><strong style="font-size:1.3rem">{{ r.stock_added_cost|money }}</strong></div>
+      <div><div class="muted small">Difference</div><strong style="font-size:1.3rem">{{ r.restock_gap|money }}</strong></div>
+    </div>
+    <p class="small" style="margin-top:12px">
+      {% if r.restock_gap|abs < 1 %}
+        <span class="badge badge-ok">Matches</span> The money taken out for restocking matches the stock that arrived.
+      {% elif r.restock_gap > 0 %}
+        <span class="badge badge-warn">More stock than money</span>
+        More stock arrived than the restock cash recorded pays for. Either part of it was paid from your own pocket or another source (record that as <a href="{{ url_for('finance.expenses') }}">owner investment</a> together with the restock), or a cost price is too high.
+      {% else %}
+        <span class="badge badge-bad">More money than stock</span>
+        More restock cash went out than the stock that was added. Check that every delivery was entered with "Add stock", that the cost prices are right, and that the money was not used for something else.
+      {% endif %}
+    </p>
+    <p class="muted small">Tip: when you add stock, fill in the cost per item so the cost price stays an average of what you really paid.</p>
+  </div>
+</section>
+{% endblock %}

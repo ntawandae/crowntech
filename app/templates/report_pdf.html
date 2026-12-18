@@ -135,7 +135,8 @@
     <p><strong>Total Sales:</strong> ${{ "%.2f"|format(total_sales) }}</p>
     <p><strong>Total Expenses:</strong> ${{ "%.2f"|format(total_expenses) }}</p>
     <p><strong>Cash Expected:</strong> ${{ "%.2f"|format(total_sales - total_expenses) }}</p>
-    <p><strong>Total Profit:</strong> ${{ "%.2f"|format(total_profit - total_expenses) }}</p>
+    <p><strong>Profit on sales:</strong> ${{ "%.2f"|format(total_profit) }}</p>
+    {% if net_profit is defined %}<p><strong>Net profit</strong> (after running costs; stock purchases and owner money are not costs)<strong>:</strong> ${{ "%.2f"|format(net_profit) }}</p>{% endif %}
 </div>
 
 </body>

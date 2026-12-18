@@ -20,7 +20,7 @@
         <div><h1>Business overview</h1><p>{{ {'monthly': 'Month of', 'quarterly': 'Quarter:', 'yearly': 'Year'}.get(range_type, 'Report for') }} {{ title_date or 'today' }}</p></div>
     </div>
 
-    {% if current_user.role == 'admin' %}
+    {% if can('reports.view') %}
     <!-- Range & Date Picker -->
     <form method="GET" action="{{ url_for('admin.admin_dashboard') }}" class="ov-filters">
         <input type="hidden" name="view" value="overview">
@@ -55,6 +55,16 @@
         <div class="kpi kpi-gold {{ 'neg' if net_cash_flow < 0 }}"><small>Net cash flow</small><strong>${{ "%.2f"|format(net_cash_flow) }}</strong></div>
         <div class="kpi kpi-blue {{ 'neg' if closing_balance < 0 }}"><small>Closing balance</small><strong>${{ "%.2f"|format(closing_balance) }}</strong></div>
     </div>
+    {% if fin is defined %}
+    <div class="kpis">
+        <div class="kpi kpi-gold"><small>Restock (stock bought)</small><strong>${{ "%.2f"|format(fin.restock_cash) }}</strong></div>
+        <div class="kpi kpi-red"><small>Running costs</small><strong>${{ "%.2f"|format(fin.operating_expenses) }}</strong></div>
+        <div class="kpi kpi-green {{ 'neg' if net_profit < 0 }}"><small>Net profit</small><strong>${{ "%.2f"|format(net_profit) }}</strong></div>
+    </div>
+    <p class="muted small">Net profit = profit on sales + other income &minus; running costs &minus; stock lost. Stock bought and owner money move cash but are not profit or cost.
+      {% if fin.unsorted_count %}<strong>{{ fin.unsorted_count }} expense(s) are not sorted into categories yet</strong> and are counted as running costs until they are.{% endif %}
+      {% if can('reports.view') %}<a href="{{ url_for('finance.overview') }}">Full profit and loss</a>{% endif %}</p>
+    {% endif %}
 
     <!-- Charts -->
     <div class="chart-grid">
@@ -172,7 +182,7 @@
                     <tbody>
                         {% for expense in expenses.items %}
                         <tr>
-                            <td>{{ expense.description }}</td>
+                            <td>{{ expense.description }} <span class="badge {{ 'badge-warn' if not expense.category else '' }}">{{ expense_label(expense.category) }}</span></td>
                             <td>${{ "%.2f"|format(expense.amount) }}</td>
                             <td>{{ expense.timestamp.strftime("%Y-%m-%d %H:%M:%S") }}</td>
                         </tr>
@@ -361,6 +371,8 @@
             </select>
             <input type="number" name="quantity" min="1" required aria-describedby="stock-quantity-desc">
             <small id="stock-quantity-desc" class="form-text text-muted">Enter the quantity to add.</small>
+            <input type="number" name="unit_cost" step="0.01" min="0" placeholder="Cost per item (optional)" aria-describedby="unit-cost-desc">
+            <small id="unit-cost-desc" class="form-text text-muted">What you paid for each new item. If you fill it in, the product's cost price becomes the average of the old and new stock, so profit stays accurate. Leave it empty to keep the cost price as it is.</small>
             <button type="submit">Add</button>
         </form>
 
@@ -393,6 +405,12 @@
     <div id="expenses" class="tab-content {% if view == 'expenses' %}active{% endif %}">
         <h2>Record Expense</h2>
         <form method="POST" action="{{ url_for('admin.record_expense') }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <select name="category" required aria-label="What was it for?">
+                <option value="" disabled selected>What was it for?</option>
+                {% for key, label in expense_categories %}{% if key != 'payroll' %}<option value="{{ key }}">{{ label }}</option>{% endif %}{% endfor %}
+            </select>
+            <small class="form-text text-muted">Money taken out to buy stock: choose "Restock". It is not counted as a cost when profit is worked out, because the stock is still yours.</small>
             <input type="text" name="description" placeholder="Description" required autocorrect="off" autocapitalize="off" aria-describedby="expense-desc">
             <small id="expense-desc" class="form-text text-muted">Enter the expense description.</small>
             <input type="number" name="amount" step="0.01" placeholder="Amount" required aria-describedby="expense-amount-desc">

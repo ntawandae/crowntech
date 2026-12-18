@@ -6,6 +6,7 @@ from flask_login import current_user, login_required
 
 from .. import db
 from ..models import Order
+from ..permissions import requires
 from ..security import protect_blueprint
 from ..services import orders as order_svc
 from ..services.orders import OrderError
@@ -27,14 +28,7 @@ FILTERS = [
 ]
 
 
-def staff_required(f):
-    @wraps(f)
-    @login_required
-    def wrapper(*args, **kwargs):
-        if current_user.role not in ("admin", "cashier"):
-            abort(403)
-        return f(*args, **kwargs)
-    return wrapper
+staff_required = requires("staff.access")
 
 
 @staff_orders_bp.route("/")

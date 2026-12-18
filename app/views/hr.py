@@ -10,6 +10,7 @@ from flask_login import current_user, login_required
 from .. import db
 from ..models import (ActivityEntry, AttendanceRecord, Holiday, PayProfile, PayrollAdjustment, PayrollLine,
                       PayrollRun, User, WeeklyReport)
+from ..permissions import can, requires
 from ..security import protect_blueprint
 from ..services import hr
 from ..utils.receipts import render_pdf
@@ -19,19 +20,8 @@ hr_bp = Blueprint("hr", __name__, url_prefix="/hr")
 protect_blueprint(hr_bp)
 
 
-def _role(role):
-    def deco(f):
-        @wraps(f)
-        @login_required
-        def inner(*a, **k):
-            if current_user.role != role:
-                abort(403)
-            return f(*a, **k)
-        return inner
-    return deco
-
-
-cashier_only, admin_only = _role("cashier"), _role("admin")
+cashier_only = requires("hr.self")        # an employee's own pages: clock in, work log, payslips
+admin_only = requires("payroll.manage")   # attendance, KPIs, payroll runs, pay settings
 
 
 def _back(default="hr.admin_home", **kw):
@@ -130,7 +120,7 @@ def report():
 @login_required
 def activity_proof(entry_id):
     entry = db.session.get(ActivityEntry, entry_id) or abort(404)
-    if current_user.role != "admin" and entry.user_id != current_user.id:
+    if not can(current_user, "payroll.manage") and entry.user_id != current_user.id:
         abort(403)
     return hr.activity_proof_response(entry) or abort(404)
 
@@ -139,7 +129,7 @@ def activity_proof(entry_id):
 @login_required
 def payslip(line_id):
     line = db.session.get(PayrollLine, line_id) or abort(404)
-    if current_user.role != "admin" and line.user_id != current_user.id:
+    if not can(current_user, "payroll.manage") and line.user_id != current_user.id:
         abort(403)
     from ..utils.pdf_docs import company
     pdf = render_pdf("payslip_pdf.html", co=company(), line=line, d=json.loads(line.details or "{}"),
@@ -219,7 +209,7 @@ def attendance_fill():
 @admin_only
 def scorecard():
     month = _month()
-    profs = hr.employees()
+    profs = hr.employees(kpi_only=True)
     uid = request.args.get("user", type=int) or (profs[0].user_id if profs else None)
     if not uid:
         return render_template("hr_scorecard.html", profs=[], k=None, month=month)
@@ -265,7 +255,7 @@ def payroll_month(month):
     run = PayrollRun.query.filter_by(month=month).first()
     rows = None if run else hr.draft(month)
     adjustments = PayrollAdjustment.query.filter_by(month=month).all()
-    names = {u.id: (u.full_name or u.username) for u in User.query.filter_by(role="cashier")}
+    names = {u.id: (u.full_name or u.username) for u in User.query.filter(User.role.in_(hr.PAID_ROLES))}
     return render_template("hr_payroll_month.html", month=month, label=hr.month_label(month), run=run, rows=rows,
                            adjustments=adjustments, names=names, profs=hr.employees(), details=json.loads)
 
@@ -297,8 +287,8 @@ def payroll_reopen(month):
 @hr_bp.route("/payroll/<month>/paid", methods=["POST"])
 @admin_only
 def payroll_paid(month):
-    hr.mark_paid(PayrollRun.query.filter_by(month=month).first_or_404())
-    flash("Marked as paid.", "success")
+    hr.mark_paid(PayrollRun.query.filter_by(month=month).first_or_404(), current_user)
+    flash("Marked as paid. The total was added to expenses as Payroll, so don't record the salaries again as an expense.", "success")
     return redirect(url_for("hr.payroll_month", month=month))
 
 

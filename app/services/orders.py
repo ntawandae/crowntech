@@ -283,7 +283,7 @@ def _write_receipt(order):
             receipt_id=receipt.id,
         ))
     if order.delivery_fee:
-        db.session.add(ExtraIncome(description=f"Delivery fee - {receipt.receipt_number}",
+        db.session.add(ExtraIncome(description=f"Delivery fee - {receipt.receipt_number}", category="delivery",
                                    amount=float(order.delivery_fee), recorded_by=system_user.id, timestamp=ts))
     order.receipt_id = receipt.id
 

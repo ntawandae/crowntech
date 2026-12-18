@@ -40,6 +40,7 @@ SOURCE_LABELS = {
     "stock_added": "Stock added by admin",
     "new_product": "New product",
     "manual_edit": "Edited by admin",
+    "count_adjust": "Stock count correction",
 }
 
 

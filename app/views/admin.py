@@ -16,8 +16,9 @@ import json
 import secrets
 from werkzeug.security import generate_password_hash
 from .. import login_manager
-from ..services import documents, pos, quotes
+from ..services import documents, finance, pos, quotes
 from ..security import safe_next
+from ..permissions import enforce_declared, requires
 from ..services import photos as photo_svc
 from ..services.stockledger import log_stock, stock_levels, day_movements, ledger_start, SOURCE_LABELS
 from ..services import storage as cloud
@@ -172,7 +173,8 @@ def calculate_cumulative_balances(selected_date):
         total_profit = sum(float(s.profit or 0.0) for s in sales)
 
         net_cash_flow = total_sales + total_income - total_expenses
-        net_profit    = total_profit + total_income - total_expenses
+        # Profit ignores restock cash and owner money (see services/finance.py); cash flow above still counts them.
+        net_profit    = finance.quick(selected_date, selected_date)["net_profit"]
 
         current = DailyCashBalance.query.filter_by(date=selected_date).first()
         closing_balance = round(current.closing_balance if current else opening_balance + net_cash_flow, 2)
@@ -190,10 +192,8 @@ def calculate_cumulative_balances(selected_date):
 # ----------------------------------------------------------------------
 @admin_bp.route("/dashboard", methods=["GET", "POST"])
 @login_required
+@requires("reports.view")
 def admin_dashboard():
-    if current_user.role != "admin":
-        return redirect(url_for("auth.login"))
-
     if request.method == "GET" and request.args.get("view") in ("requests", "defects"):
         return redirect(url_for("admin.stock_requests_page"))
 
@@ -259,7 +259,9 @@ def admin_dashboard():
         .filter(Sale.timestamp.between(start_utc, end_utc)).scalar() or 0.0
 
     net_cash_flow = total_sales + total_income - total_expenses
-    net_profit = total_profit + total_income - total_expenses
+    # Profit ignores restock cash and owner money (see services/finance.py); cash flow above still counts them.
+    fin = finance.quick(start_date, end_date)
+    net_profit = fin["net_profit"]
 
     # Opening/closing balance: use first day's opening + monthly net flow
     first_day_balance = DailyCashBalance.query.filter_by(date=start_date).first()
@@ -339,6 +341,7 @@ def admin_dashboard():
                 total_expenses=total_expenses,
                 total_income=total_income,
                 total_profit=total_profit,
+                net_profit=net_profit,
                 net_cash_flow=net_cash_flow,
                 opening_balance=opening_balance,
                 closing_balance=closing_balance,
@@ -365,7 +368,13 @@ def admin_dashboard():
         "total_profit": round(total_profit, 2),
         "net_cash_flow": round(net_cash_flow, 2),
         "net_profit": round(net_profit, 2),
-        "closing_balance": round(closing_balance, 2)
+        "closing_balance": round(closing_balance, 2),
+        "operating_expenses": fin["operating_expenses"],
+        "restock_cash": fin["restock_cash"],
+        "owner_drawings": fin["owner_drawings"],
+        "owner_investment": fin["owner_investment"],
+        "stock_loss": fin["stock_loss"],
+        "unsorted_count": fin["unsorted_count"],
     }
 
     return render_template(
@@ -383,6 +392,7 @@ def admin_dashboard():
         total_profit=summary["total_profit"],
         net_cash_flow=summary["net_cash_flow"],
         net_profit=summary["net_profit"],
+        fin=fin,
         sales=sales,
         products=products,
         expenses=expenses,
@@ -402,9 +412,8 @@ def admin_dashboard():
     )
 @admin_bp.route("/backfill_balances", methods=["GET"])
 @login_required
+@requires("admin.panel")
 def backfill_balances():
-    if current_user.role != "admin":
-        return redirect(url_for("auth.login"))
     backfill_balances_until_today()
     flash("Balances recalculated and backfilled successfully.", "success")
     return redirect(url_for("admin.admin_dashboard"))
@@ -412,10 +421,8 @@ def backfill_balances():
 
 @admin_bp.route("/products", methods=["GET"])
 @login_required
+@requires("products.manage")
 def admin_products():
-    if current_user.role != "admin":
-        return redirect(url_for("auth.login"))
-
     # Fetch all products ordered by name
     products = Product.query.order_by(Product.name).all()
 
@@ -427,10 +434,8 @@ def admin_products():
 
 @admin_bp.route('/add-stock', methods=['GET', 'POST'])
 @login_required
+@requires("products.manage")
 def add_stock():
-    if current_user.role != 'admin':
-        abort(403)
-
     if request.method == 'POST':
         mode = request.form.get('mode')
         if mode == 'existing':
@@ -438,10 +443,25 @@ def add_stock():
             quantity = int(request.form.get('quantity', 0))
             product = Product.query.get(product_id)
             if product and quantity > 0:
+                note = ""
+                raw_cost = (request.form.get('unit_cost') or '').strip()
+                if raw_cost:
+                    try:
+                        unit_cost = float(raw_cost)
+                        if unit_cost < 0:
+                            raise ValueError
+                    except ValueError:
+                        flash("The cost per item must be a number (or leave it empty).", "danger")
+                        return redirect(url_for('admin.add_stock'))
+                    old_cost = float(product.cost_price or 0)
+                    new_cost = finance.weighted_average_cost(product.quantity, old_cost, quantity, unit_cost)
+                    product.cost_price = new_cost
+                    if abs(new_cost - old_cost) >= 0.005:
+                        note = f" Cost price is now ${new_cost:.2f} (was ${old_cost:.2f})."
                 product.quantity += quantity
                 log_stock(product.id, quantity, "stock_added", user_id=current_user.id)
                 db.session.commit()
-                flash(f"{quantity} added to {product.name}.", "success")
+                flash(f"{quantity} added to {product.name}.{note}", "success")
             else:
                 flash("Invalid product or quantity.", "danger")
             return redirect(url_for('admin.add_stock'))
@@ -523,10 +543,8 @@ def add_stock():
 
 @admin_bp.route('/delete_product/<int:product_id>', methods=['POST'])
 @login_required
+@requires("products.manage")
 def delete_product(product_id):
-    if current_user.role != 'admin':
-        abort(403)
-
     product = Product.query.get_or_404(product_id)
     sales_count = Sale.query.filter_by(product_id=product_id).count()
     stock_requests_count = StockRequest.query.filter_by(product_id=product_id).count()
@@ -618,13 +636,12 @@ def _add_extra_photos(product, files):
 
 
 def _photo_admin(product_id):
-    if current_user.role != 'admin':
-        abort(403)
     return Product.query.get_or_404(product_id)
 
 
 @admin_bp.route('/product/<int:product_id>/photos')
 @login_required
+@requires("products.manage")
 def product_photos(product_id):
     product = _photo_admin(product_id)
     photos = []
@@ -636,6 +653,7 @@ def product_photos(product_id):
 
 @admin_bp.route('/product/<int:product_id>/photos/add', methods=['POST'])
 @login_required
+@requires("products.manage")
 def product_photos_add(product_id):
     product = _photo_admin(product_id)
     from ..security import verify_csrf
@@ -654,6 +672,7 @@ def product_photos_add(product_id):
 
 @admin_bp.route('/product/<int:product_id>/photos/<int:photo_id>/main', methods=['POST'])
 @login_required
+@requires("products.manage")
 def product_photo_make_main(product_id, photo_id):
     product = _photo_admin(product_id)
     from ..security import verify_csrf
@@ -669,6 +688,7 @@ def product_photo_make_main(product_id, photo_id):
 
 @admin_bp.route('/product/<int:product_id>/photos/<int:photo_id>/move', methods=['POST'])
 @login_required
+@requires("products.manage")
 def product_photo_move(product_id, photo_id):
     product = _photo_admin(product_id)
     from ..security import verify_csrf
@@ -688,6 +708,7 @@ def product_photo_move(product_id, photo_id):
 
 @admin_bp.route('/product/<int:product_id>/photos/<int:photo_id>/delete', methods=['POST'])
 @login_required
+@requires("products.manage")
 def product_photo_delete(product_id, photo_id):
     product = _photo_admin(product_id)
     from ..security import verify_csrf
@@ -712,10 +733,8 @@ def product_photo_delete(product_id, photo_id):
 
 @admin_bp.route('/edit_product/<int:product_id>', methods=['POST'])
 @login_required
+@requires("products.manage")
 def edit_product(product_id):
-    if current_user.role != 'admin':
-        abort(403)
-
     product = Product.query.get_or_404(product_id)
     data = request.get_json()
     name = data.get('name', '').strip()
@@ -763,10 +782,8 @@ def edit_product(product_id):
 
 @admin_bp.route('/record_expense', methods=['POST'])
 @login_required
+@requires("expenses.record")
 def record_expense():
-    if current_user.role != 'admin':
-        abort(403)
-
     description = request.form.get('description', '').strip()
     try:
         amount = float(request.form.get('amount', 0))
@@ -776,6 +793,10 @@ def record_expense():
 
     if not description or amount <= 0:
         flash("Please provide valid expense details.", "danger")
+        return redirect(url_for('admin.admin_dashboard', view='expenses'))
+    category = finance.valid_expense_category(request.form.get('category'))
+    if not category:
+        flash("Choose what the expense was for.", "danger")
         return redirect(url_for('admin.admin_dashboard', view='expenses'))
 
     if not request.form.get('confirm_duplicate'):
@@ -787,7 +808,8 @@ def record_expense():
                                         "Record this expense anyway",
                                         url_for('admin.admin_dashboard', view='expenses'))
 
-    new_exp = Expense(description=description, amount=amount, recorded_by=current_user.id, timestamp=zim_now())
+    new_exp = Expense(description=description, amount=amount, category=category,
+                      recorded_by=current_user.id, timestamp=zim_now())
     db.session.add(new_exp)
     db.session.commit()
 
@@ -804,14 +826,12 @@ def _quarter_bounds(day):
 
 @admin_bp.route('/stock-requests')
 @login_required
+@requires("stock.approve")
 def stock_requests_page():
     """
     Requests from cashiers, in two groups: stock ADDED (stock requests) and stock REMOVED
     (defect requests), with a date range so long periods can be pulled.
     """
-    if current_user.role != 'admin':
-        abort(403)
-
     today = zim_today()
     period = request.args.get('period', '30d')
     start_d = end_d = None
@@ -904,10 +924,9 @@ def stock_requests_page():
 
 @admin_bp.route('/stock-audit')
 @login_required
+@requires("reports.view")
 def stock_audit():
     """What was in stock at the end of a chosen day (exact since the ledger started, estimated before)."""
-    if current_user.role != 'admin':
-        abort(403)
     today = zim_today()
     day = min(parse_day(request.args.get('date'), today), today)
     text = (request.args.get('q') or '').strip().lower()
@@ -957,10 +976,8 @@ def _requests_back(default_view='requests'):
 
 @admin_bp.route('/approve_stock_request/<int:request_id>', methods=['POST'])
 @login_required
+@requires("stock.approve")
 def approve_stock_request(request_id):
-    if current_user.role != 'admin':
-        abort(403)
-
     req = StockRequest.query.get_or_404(request_id)
     if req.status != 'pending':
         flash("Request already processed.", "warning")
@@ -998,10 +1015,8 @@ def approve_stock_request(request_id):
 
 @admin_bp.route('/reject_stock_request/<int:request_id>', methods=['POST'])
 @login_required
+@requires("stock.approve")
 def reject_stock_request(request_id):
-    if current_user.role != 'admin':
-        abort(403)
-
     req = StockRequest.query.get_or_404(request_id)
     if req.status != 'pending':
         flash("Request already processed.", "warning")
@@ -1016,10 +1031,8 @@ def reject_stock_request(request_id):
 
 @admin_bp.route('/approve_defect/<int:request_id>', methods=['POST'])
 @login_required
+@requires("stock.approve")
 def approve_defect(request_id):
-    if current_user.role != 'admin':
-        abort(403)
-
     defect = DefectRequests.query.get_or_404(request_id)
     if defect.status != 'Pending':
         flash("Request already processed.", "warning")
@@ -1040,10 +1053,8 @@ def approve_defect(request_id):
 
 @admin_bp.route('/reject_defect/<int:request_id>', methods=['POST'])
 @login_required
+@requires("stock.approve")
 def reject_defect(request_id):
-    if current_user.role != 'admin':
-        abort(403)
-
     defect = DefectRequests.query.get_or_404(request_id)
     if defect.status != 'Pending':
         flash("Request already processed.", "warning")
@@ -1057,10 +1068,8 @@ def reject_defect(request_id):
 
 @admin_bp.route('/return_defect/<int:request_id>', methods=['POST'])
 @login_required
+@requires("stock.approve")
 def return_defect(request_id):
-    if current_user.role != 'admin':
-        abort(403)
-
     defect = DefectRequests.query.get_or_404(request_id)
     if defect.status != 'Approved':
         flash("Only approved defects can be returned.", "warning")
@@ -1077,10 +1086,8 @@ def return_defect(request_id):
 
 @admin_bp.route('/export-report-pdf', methods=['POST'])
 @login_required
+@requires("reports.view")
 def export_report_pdf():
-    if current_user.role != 'admin':
-        abort(403)
-
     selected_date = request.form.get('selected_date', zim_now().strftime('%Y-%m-%d'))
     selected_date = validate_date(selected_date)
     if not selected_date:
@@ -1119,6 +1126,7 @@ def export_report_pdf():
         total_sales=summary['total_sales'],
         total_expenses=summary['total_expenses'],
         total_profit=summary['total_profit'],
+        net_profit=summary['net_profit'],
         date=selected_date.strftime('%Y-%m-%d'),
         selected_date=selected_date.strftime('%Y-%m-%d'),
         logo_path=url_for('static', filename='images/cthlogo.jpg', _external=True)
@@ -1310,9 +1318,8 @@ def reprint_receipt(receipt_id):
 
 @admin_bp.route('/download_catalog')
 @login_required
+@requires("products.manage")
 def download_catalog():
-    if current_user.role != 'admin':
-        abort(403)
     try:
         pdf = catalog_pdf(Product.query.all())
         if pdf is None:
@@ -1325,9 +1332,8 @@ def download_catalog():
 
 @admin_bp.route('/download_stock_list')
 @login_required
+@requires("products.manage")
 def download_stock_list():
-    if current_user.role != 'admin':
-        abort(403)
     try:
         pdf = stock_list_pdf(Product.query.all())
         if pdf is None:
@@ -1342,10 +1348,8 @@ def download_stock_list():
 # inside your admin routes
 @admin_bp.route('/view_sales', methods=['GET'])
 @login_required
+@requires("reports.view")
 def view_sales():
-    if current_user.role != 'admin':
-        abort(403)
-
     today = zim_now().date()
     date_filter = request.args.get('date', today.strftime('%Y-%m-%d'))
     search_query = request.args.get('search', '').strip()
@@ -1392,77 +1396,148 @@ def view_sales():
 
 @admin_bp.route('/reverse_sale/<int:sale_id>', methods=['POST'])
 @login_required
+@requires("sales.reverse")
 def reverse_sale(sale_id):
+    """Undo one sale line: put the stock back, remove the sale and keep a record of who did it and why."""
+    from ..security import verify_csrf
+    verify_csrf()
+
+    back = redirect(request.referrer or url_for('admin.view_sales'))
+    reason = (request.form.get('reason') or '').strip()
+    if len(reason) < 3:
+        flash("Please give a reason for reversing this sale.", "danger")
+        return back
+
     sale = Sale.query.get_or_404(sale_id)
     product = sale.product
-
     if not product:
         flash("Product not found for this sale.", "danger")
-        return redirect(url_for('admin.admin_dashboard', view='overview'))
+        return back
 
+    # Work out everything we need to show afterwards before the row is deleted.
     sale_date = sale.timestamp.date()
-
-    # Step 1 — Restore stock
-    product.quantity += sale.quantity
-    db.session.add(product)
-    log_stock(product.id, sale.quantity, 'sale_reversal', ref_id=sale.id, user_id=current_user.id)
-
-    # Step 2 — Adjust cash balance on sale day
-    balance = DailyCashBalance.query.filter_by(date=sale_date).first()
-    if not balance:
-        balance = DailyCashBalance(date=sale_date, opening_balance=0.0, closing_balance=0.0)
-        db.session.add(balance)
-
+    quantity = sale.quantity
     amount_reversed = sale.total_price
-    balance.closing_balance = max(balance.closing_balance - amount_reversed, 0.0)
-    balance.updated_at = zim_now()
-    db.session.add(balance)
+    receipt = sale.receipt
 
-    # Step 3 — Log reversal
-    reversal = SaleReversal(
-        sale_id=sale.id,
-        product_id=product.id,
-        quantity=sale.quantity,
-        amount_reversed=sale.total_price,
-        reason=request.form.get('reason') or "Manual reversal",
-        reversed_by=current_user.id
-    )
-    db.session.add(reversal)
+    # Put the stock back and write it in the stock ledger.
+    product.quantity += quantity
+    log_stock(product.id, quantity, 'sale_reversal', ref_id=sale.id, user_id=current_user.id)
 
-    # Step 4 — Delete the sale record
+    db.session.add(SaleReversal(
+        sale_id=sale.id, product_id=product.id, quantity=quantity,
+        amount_reversed=amount_reversed, reason=reason[:255], reversed_by=current_user.id))
     db.session.delete(sale)
+    db.session.flush()
+
+    # If that was the last item on the receipt, the delivery fee booked as income goes too.
+    delivery_note = ""
+    if receipt is not None and (receipt.delivery_fee or 0) > 0:
+        left = Sale.query.filter(Sale.receipt_id == receipt.id).count()
+        if left == 0:
+            removed = ExtraIncome.query.filter_by(
+                description=f"Delivery fee - {receipt.receipt_number}").delete(synchronize_session=False)
+            if removed:
+                delivery_note = f" The ${receipt.delivery_fee:.2f} delivery fee on {receipt.receipt_number} was removed too."
 
     try:
         db.session.commit()
-
-        # ✅ Step 5 — Recompute balances to fix all later days
+        # The daily balances are rebuilt from the records, so this day and every later day are corrected.
         backfill_balances_until_today()
-
-        flash(
-            f"✅ Sale reversed successfully. ${amount_reversed:.2f} deducted from {sale_date} balance and {sale.quantity} units restored.",
-            "success"
-        )
+        flash(f"Sale reversed. ${amount_reversed:.2f} taken off {sale_date} and {quantity} unit(s) put back in stock.{delivery_note}",
+              "success")
     except Exception as e:
         db.session.rollback()
-        flash(f"❌ Error reversing sale: {str(e)}", "danger")
+        logger.error(f"Error reversing sale {sale_id}: {e}")
+        flash("The sale could not be reversed. Nothing was changed.", "danger")
 
-    return redirect(url_for('admin.admin_dashboard', view='overview'))
+    return back
 
 import secrets
 from werkzeug.security import generate_password_hash
 
+STAFF_LOGIN_ROLES = ("admin", "cashier", "finance")
+ANONYMISED_SUFFIX = "@removed.invalid"          # emails of staff who were removed but kept for the records
+_DELETED_WITH_USER = {"user_profile", "auth_token", "customer_address", "pay_profile"}   # personal data, no history
+
+
+def _user_history_count(user_id):
+    """How many records (sales, receipts, expenses, payroll...) point at this user. Found from the table
+    definitions, so a table added later is counted automatically."""
+    total = 0
+    for table in db.metadata.sorted_tables:
+        if table.name == "user" or table.name in _DELETED_WITH_USER:
+            continue
+        for col in table.columns:
+            if any(fk.column.table.name == "user" for fk in col.foreign_keys):
+                total += db.session.query(func.count()).select_from(table).filter(col == user_id).scalar() or 0
+    return total
+
+
+def _delete_personal_rows(user):
+    from .auth import remove_contract_file
+    if user.profile is not None and user.profile.contract_file:
+        remove_contract_file(user.profile.contract_file)
+    for table in db.metadata.sorted_tables:
+        if table.name in _DELETED_WITH_USER:
+            for col in table.columns:
+                if any(fk.column.table.name == "user" for fk in col.foreign_keys):
+                    db.session.execute(table.delete().where(col == user.id))
+
+
+@admin_bp.route("/users/delete/<int:user_id>", methods=["POST"])
+@login_required
+@requires("users.manage")
+def delete_user(user_id):
+    """Remove a DISABLED staff account. No records -> deleted for good. Has records -> anonymised: the login and
+    personal details go, but sales, payroll and reports keep working under "Former staff #id"."""
+    from ..security import verify_csrf
+    verify_csrf()
+    user = User.query.get_or_404(user_id)
+    if user.role in ("customer", "system") or user.id == current_user.id:
+        flash("That account can't be removed here.", "warning")
+        return redirect(url_for("admin.users"))
+    if not user.is_disabled:
+        flash("Disable the account first, then you can remove it.", "warning")
+        return redirect(url_for("admin.users"))
+
+    name = user.full_name or user.username
+    try:
+        if _user_history_count(user.id) == 0:
+            _delete_personal_rows(user)
+            db.session.flush()
+            db.session.delete(user)
+            db.session.commit()
+            flash(f"{name} was deleted.", "success")
+        else:
+            _delete_personal_rows(user)
+            user.username = f"former-staff-{user.id}{ANONYMISED_SUFFIX}"
+            user.full_name = f"Former staff #{user.id}"
+            user.password = generate_password_hash(secrets.token_urlsafe(24))
+            user.phone = None
+            user.active = False
+            user.must_change_password = False
+            db.session.commit()
+            flash(f"{name} has records (sales, payroll or similar), so the account was anonymised instead: the "
+                  "sign-in and personal details are gone and the records now show \"Former staff #" + str(user.id) + "\".",
+                  "success")
+    except Exception:
+        db.session.rollback()
+        logger.exception("Could not remove user %s", user_id)
+        flash("The account could not be removed. Nothing was changed.", "danger")
+    return redirect(url_for("admin.users"))
+
+
 @admin_bp.route("/users/create", methods=["POST"])
 @login_required
+@requires("users.manage")
 def create_user():
-    if current_user.role != "admin":
-        return redirect(url_for("auth.login"))
-
     email = request.form["email"].lower()
     full_name = request.form["full_name"]
     role = request.form["role"]
     password = request.form["password"]
 
-    if role not in ["admin", "cashier"]:
+    if role not in STAFF_LOGIN_ROLES:
         flash("Invalid role.", "danger")
         return redirect(url_for("admin.users"))
 
@@ -1501,10 +1576,9 @@ EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 @admin_bp.route("/users/edit/<int:user_id>", methods=["POST"])
 @login_required
+@requires("users.manage")
 def edit_user(user_id):
     """Change a staff member's name, email and (optionally) role."""
-    if current_user.role != "admin":
-        return redirect(url_for("auth.login"))
     from ..security import verify_csrf
     verify_csrf()
 
@@ -1528,12 +1602,12 @@ def edit_user(user_id):
         flash(f"{email} is already used by another account.", "danger")
         return redirect(url_for("admin.users"))
 
-    # Role changes: only between admin and cashier. Disabled accounts are re-enabled with the Enable button.
-    if user.role in ("admin", "cashier") and new_role in ("admin", "cashier") and new_role != user.role:
+    # Role changes: only between staff roles. Disabled accounts are re-enabled with the Enable button.
+    if user.role in STAFF_LOGIN_ROLES and new_role in STAFF_LOGIN_ROLES and new_role != user.role:
         if user.id == current_user.id:
             flash("You can't change your own role. Ask another admin to do it.", "warning")
             return redirect(url_for("admin.users"))
-        if user.role == "admin" and User.query.filter_by(role="admin").count() <= 1:
+        if user.role == "admin" and User.query.filter_by(role="admin").filter(User.active.isnot(False)).count() <= 1:
             flash("There must always be at least one admin.", "danger")
             return redirect(url_for("admin.users"))
         user.role = new_role
@@ -1556,12 +1630,11 @@ def edit_user(user_id):
 
 @admin_bp.route("/users")
 @login_required
+@requires("users.manage")
 def users():
-    if current_user.role != "admin":
-        return redirect(url_for("auth.login"))
-
     # Staff only - online customers and the internal "Online shop" account are not managed here.
-    users = (User.query.filter(User.role.in_(["admin", "cashier", "disabled"]))
+    users = (User.query.filter(User.role.in_(list(STAFF_LOGIN_ROLES) + ["disabled"]))
+             .filter(~User.username.like("%" + ANONYMISED_SUFFIX))
              .order_by(User.role, User.full_name).all())
 
     # Data for the "View details" and "Edit" pop-ups (rendered with |tojson, so quotes etc. are safe).
@@ -1572,6 +1645,7 @@ def users():
             "full_name": u.full_name or "",
             "email": u.username,
             "role": u.role,
+            "disabled": u.is_disabled,
             "phone_number": (p.phone_number if p else None) or "N/A",
             "id_number": (p.id_number if p else None) or "N/A",
             "dob": (p.dob.strftime("%d %b %Y") if p and p.dob else "N/A"),
@@ -1583,25 +1657,32 @@ def users():
             "next_of_kin_address": (p.next_of_kin_address if p else None) or "N/A",
             "contract_file": url_for("auth.contract", user_id=u.id) if p and p.contract_file else "",
         }
-    return render_template("admin_users.html", users=users, profiles=profiles)
+    active_admins = sum(1 for u in users if u.role == "admin" and not u.is_disabled)
+    return render_template("admin_users.html", users=users, profiles=profiles, active_admins=active_admins)
 @admin_bp.route("/users/toggle/<int:user_id>", methods=["POST"])
 @login_required
+@requires("users.manage")
 def toggle_user(user_id):
-    if current_user.role != "admin":
-        return redirect(url_for("auth.login"))
-
     user = User.query.get_or_404(user_id)
     if user.role in ("customer", "system"):
         flash("Customer accounts are not managed here.", "warning")
         return redirect(url_for("admin.users"))
 
-    # Protect last admin
-    if user.role == "admin" and User.query.filter_by(role="admin").count() <= 1:
-        flash("Cannot disable the last admin.", "danger")
+    if user.id == current_user.id:
+        flash("You can't disable your own account.", "warning")
         return redirect(url_for("admin.users"))
 
-    # Toggle role
-    user.role = "disabled" if user.role != "disabled" else "cashier"
+    if user.is_disabled:
+        # Turn back on. Accounts disabled before the active flag existed lost their role; they return as cashiers.
+        if user.role == "disabled":
+            user.role = "cashier"
+        user.active = True
+    else:
+        # Protect last admin: at least one working admin must remain
+        if user.role == "admin" and User.query.filter_by(role="admin").filter(User.active.isnot(False)).count() <= 1:
+            flash("Cannot disable the last admin.", "danger")
+            return redirect(url_for("admin.users"))
+        user.active = False   # the role stays, so enabling again restores the same access
 
     db.session.commit()
     flash("User status updated.", "success")
@@ -1609,10 +1690,8 @@ def toggle_user(user_id):
 
 @admin_bp.route("/users/reset-password/<int:user_id>", methods=["POST"])
 @login_required
+@requires("users.manage")
 def reset_password(user_id):
-    if current_user.role != "admin":
-        return redirect(url_for("auth.login"))
-
     user = User.query.get_or_404(user_id)
     if user.role == "system":
         flash("That account cannot be changed.", "warning")
@@ -1628,10 +1707,8 @@ def reset_password(user_id):
     return redirect(url_for("admin.users"))
 @admin_bp.route("/users/unlock-profile/<int:user_id>", methods=["POST"])
 @login_required
+@requires("users.manage")
 def unlock_profile(user_id):
-    if current_user.role != "admin":
-        return redirect(url_for("auth.login"))
-
     profile = UserProfile.query.filter_by(user_id=user_id).first_or_404()
     profile.editable = True
     db.session.commit()
@@ -1716,10 +1793,6 @@ def email_setup():
                            default_to=current_user.username)
 
 
-@admin_bp.before_request
-def require_admin():
-    """Blanket rule for this whole blueprint: admins only. (Route-level checks stay as a second lock.)"""
-    if not current_user.is_authenticated:
-        return login_manager.unauthorized()
-    if current_user.role != 'admin':
-        abort(403)
+# Blanket rule for this whole blueprint. A route's own @requires("...") decides who may use it; a route
+# without one is admin-only ("admin.panel"), so a forgotten decorator can never open a page to cashiers.
+admin_bp.before_request(enforce_declared("admin.panel"))

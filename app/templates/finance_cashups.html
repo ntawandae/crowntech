@@ -1,0 +1,74 @@
+{% extends "staff/layout.html" %}
+{% block title %}Cash-ups{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <h1>Cash-ups</h1>
+    <p>Each cashier's till closes, shortages, and cash handed over.{% if pending %} <strong>{{ pending }} handover{{ 's' if pending != 1 }} waiting for you.</strong>{% endif %}</p>
+  </div>
+</div>
+
+<h3>Last 30 days by person</h3>
+<div class="table-responsive">
+<table class="table table-striped">
+  <thead><tr><th>Person</th><th>Closes</th><th style="text-align:right">Short</th><th style="text-align:right">Over</th><th>Last close</th><th style="text-align:right">Net cash since</th></tr></thead>
+  <tbody>
+  {% for s in summary %}
+    <tr>
+      <td>{{ s.user.full_name or s.user.username }}</td>
+      <td>{{ s.closes }}</td>
+      <td style="text-align:right">{{ '%.2f'|format(s.short) }}{% if s.short_days %} <span class="muted small">({{ s.short_days }}d)</span>{% endif %}</td>
+      <td style="text-align:right">{{ '%.2f'|format(s.over) }}</td>
+      <td>{% if s.last_close %}{{ s.last_close.strftime('%d %b %H:%M') }}{% else %}<strong>Never closed</strong>{% endif %}</td>
+      <td style="text-align:right">{% if s.since_last is not none %}{{ '%.2f'|format(s.since_last) }}{% else %}-{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h3 style="margin-top:20px">Closes</h3>
+<form method="GET" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">
+  <select name="user" aria-label="Person"><option value="">Everyone</option>
+    {% for u in staff %}<option value="{{ u.id }}" {{ 'selected' if uid == u.id }}>{{ u.full_name or u.username }}</option>{% endfor %}
+  </select>
+  <label><input type="checkbox" name="pending" value="1" {{ 'checked' if only_pending }}> Waiting for confirmation</label>
+  <button type="submit" class="btn btn-sm">Filter</button>
+</form>
+<div class="table-responsive">
+<table class="table table-striped">
+  <thead><tr><th>When</th><th>Person</th><th style="text-align:right">Expected</th><th style="text-align:right">Counted</th><th>Result</th><th>Handover</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td>{{ r.until.strftime('%d %b %H:%M') }}</td>
+      <td>{{ r.user.full_name or r.user.username }}</td>
+      <td style="text-align:right">{{ '%.2f'|format(r.expected) }}</td>
+      <td style="text-align:right">{{ '%.2f'|format(r.counted) }}</td>
+      <td>{{ label(r.variance) }}</td>
+      <td>
+        {% if r.received_at %}
+          Received {{ '%.2f'|format(r.received_amount) }}
+          {% set d = diff(r.handed_over, r.received_amount) %}
+          {% if d|abs >= 0.005 %}<strong>(said {{ '%.2f'|format(r.handed_over) }})</strong>{% endif %}
+        {% elif r.handed_over is none %}
+          <span class="muted">Not recorded yet</span>
+        {% elif r.user_id == current_user.id %}
+          {{ '%.2f'|format(r.handed_over) }} <span class="muted">(someone else must confirm)</span>
+        {% else %}
+          <form method="POST" action="{{ url_for('finance.cashup_confirm', cashup_id=r.id) }}" style="display:flex;gap:6px;flex-wrap:wrap">
+            <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
+            <input type="text" inputmode="decimal" name="received" required placeholder="Amount received" aria-label="Received" style="max-width:140px">
+            <input type="text" name="note" maxlength="200" placeholder="Note" aria-label="Note" style="max-width:140px">
+            <button type="submit" class="btn btn-sm">Confirm</button>
+          </form>
+        {% endif %}
+      </td>
+    </tr>
+  {% else %}
+    <tr><td colspan="6" class="muted">No closes found.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

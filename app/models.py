@@ -14,6 +14,17 @@ class User(UserMixin, db.Model):
     must_change_password = db.Column(db.Boolean, default=False)    # staff must pick their own password after an admin sets/resets it
     google_sub = db.Column(db.String(64), nullable=True, index=True)  # Google's id for the linked Google account
     phone = db.Column(db.String(30), nullable=True)                   # customers: contact number used to pre-fill checkout
+    # False = staff account switched off. The role is kept, so turning it back on restores the same access.
+    # (Older accounts disabled before this column existed still have role == "disabled".)
+    active = db.Column(db.Boolean, nullable=True, default=True)
+
+    @property
+    def is_disabled(self):
+        return self.role == "disabled" or self.active is False
+
+    @property
+    def is_active(self):  # Flask-Login: disabled and internal accounts can never sign in
+        return not self.is_disabled and self.role != "system"
 
 @login_manager.user_loader
 def load_user(user_id):
@@ -88,6 +99,9 @@ class Expense(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     description = db.Column(db.String(255), nullable=False)
     amount = db.Column(db.Float, nullable=False)
+    # What the money was for (keys in services/finance.py). None = not sorted yet.
+    # "restock" and "owner_drawings" are cash going out that is NOT a running cost, so profit ignores them.
+    category = db.Column(db.String(30), nullable=True)
     timestamp = db.Column(db.DateTime, default=zim_now)
     recorded_by = db.Column(db.Integer, db.ForeignKey('user.id'))
 
@@ -156,6 +170,7 @@ class ExtraIncome(db.Model):
     id = db.Column(db.Integer, primary_key=True)
     description = db.Column(db.String(255), nullable=False)
     amount = db.Column(db.Float, nullable=False)
+    category = db.Column(db.String(30), nullable=True)   # other / delivery / owner_investment (not profit)
     recorded_by = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False)
     timestamp = db.Column(db.DateTime, default=zim_now)
 
@@ -560,3 +575,40 @@ class PayrollClaimLink(db.Model):
     claim_id = db.Column(db.Integer, db.ForeignKey("commission_claim.id"), primary_key=True)
     line_id = db.Column(db.Integer, db.ForeignKey("payroll_line.id"), nullable=False, index=True)
     amount = db.Column(db.Float, nullable=False)
+
+
+class CashUp(db.Model):
+    """
+    One till close by one cashier: how much cash they counted against how much the records say they should hold.
+    The period runs from the cashier's previous close (`since`) to this one (`until`), so a forgotten day is
+    never lost: it simply shows up in the next close.
+    """
+    __tablename__ = "cash_up"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=False, index=True)
+    since = db.Column(db.DateTime, nullable=True)          # None for a cashier's first close (counts from that morning)
+    until = db.Column(db.DateTime, nullable=False, default=zim_now, index=True)
+    opening_float = db.Column(db.Float, nullable=False, default=0.0)   # cash left in the drawer at the last close
+    cash_sales = db.Column(db.Float, nullable=False, default=0.0)
+    extra_income = db.Column(db.Float, nullable=False, default=0.0)
+    expenses = db.Column(db.Float, nullable=False, default=0.0)
+    expected = db.Column(db.Float, nullable=False, default=0.0)
+    counted = db.Column(db.Float, nullable=False, default=0.0)
+    variance = db.Column(db.Float, nullable=False, default=0.0)        # counted - expected (negative = short)
+    note = db.Column(db.String(255))
+    # handover of cash to finance / admin
+    handed_over = db.Column(db.Float, nullable=True)                    # None until the cashier records it
+    handed_at = db.Column(db.DateTime, nullable=True)
+    received_by = db.Column(db.Integer, db.ForeignKey("user.id"), nullable=True)
+    received_amount = db.Column(db.Float, nullable=True)
+    received_at = db.Column(db.DateTime, nullable=True)
+    receive_note = db.Column(db.String(255))
+
+    user = db.relationship("User", foreign_keys=[user_id], backref="cash_ups")
+    receiver = db.relationship("User", foreign_keys=[received_by])
+
+    @property
+    def closing_float(self):
+        """Cash that stays in the drawer for the next period."""
+        return round(float(self.counted or 0) - float(self.handed_over or 0), 2)
