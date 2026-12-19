@@ -38,6 +38,7 @@ def create_app(config_object=None):
         expense_categories=finance_rules.EXPENSE_CATEGORIES,
         cashier_expense_categories=tuple(c for c in finance_rules.EXPENSE_CATEGORIES if c[0] in finance_rules.CASHIER_EXPENSE_KEYS),
         expense_label=finance_rules.expense_label, income_label=finance_rules.income_label)
+    app.jinja_env.filters["expense_label"] = finance_rules.expense_label
 
     from .models import User
 

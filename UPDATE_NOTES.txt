@@ -62,3 +62,15 @@ Known limits:
   - A sale reversed later, from a period already closed, is not taken off that cashier's drawer.
   - Cash taken in person for an online order marked paid by staff is not in anyone's expected cash.
 Tests: tests/test_cashup.py
+
+
+=====================================================================
+UPDATE 9: SIMPLER MONEY PAGES, TIDIER MENU, GRAPHICAL DASHBOARD
+=====================================================================
+- Menu: each group (Selling, Stock, Money, Staff pay...) folds away. The group you are in stays open,
+  and a small gold dot shows when a closed group has something waiting.
+- Money > Profit & loss: now opens with one sentence ("made $X profit" / "lost $X"), a bar showing where each $100
+  of sales went, and three numbers: Cash, Stock, Worth now. A "Do the numbers add up?" line shows green/amber.
+  The line-by-line tables are still there, folded under their headings.
+- Admin dashboard: four headline tiles (Sales, Profit, Spent, Cash at end), the same "where each $100 went" bar,
+  and a new doughnut chart of running costs by type. The other figures moved under "More numbers".

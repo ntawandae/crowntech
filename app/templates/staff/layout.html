@@ -167,6 +167,24 @@
 </nav>
 <button type="button" class="to-top" id="toTop" aria-label="Back to top"><svg class="i"><use href="#i-up"/></svg></button>
 <script>
+  /* sidebar groups fold away; the group you are in (or one with pending items) stays open */
+  (function () {
+    var nav = document.querySelector('.side-nav'); if (!nav) return;
+    var heads = Array.prototype.slice.call(nav.querySelectorAll('.side-group'));
+    heads.forEach(function (h, idx) {
+      var box = document.createElement('div'); box.className = 'side-items';
+      var n = h.nextSibling; while (n && !(n.nodeType === 1 && n.classList.contains('side-group'))) { var nx = n.nextSibling; box.appendChild(n); n = nx; }
+      h.parentNode.insertBefore(box, n);
+      var busy = box.querySelector('.count');
+      var dot = document.createElement('span'); dot.className = 'dot' + (busy ? ' on' : ''); h.appendChild(dot);
+      h.classList.add('fold');
+      var open = !!box.querySelector('a.active') || idx === 0;
+      h.classList.toggle('open', open); box.classList.toggle('shut', !open);
+      h.addEventListener('click', function () { var o = h.classList.toggle('open'); box.classList.toggle('shut', !o); });
+    });
+  })();
+</script>
+<script>
   /* a tapped menu link closes the slide-out menu (matters for the in-page quick actions) */
   document.querySelectorAll('.sidebar a').forEach(function (a) { a.addEventListener('click', function () { document.body.classList.remove('nav-open'); }); });
 </script>

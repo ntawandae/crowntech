@@ -30,6 +30,12 @@ h1, h2, h3, h4 { font-family: var(--font-display); color: var(--navy); letter-sp
 .side-brand strong { display: block; font: 700 1.05rem var(--font-display); line-height: 1.1; }
 .side-brand small { color: var(--gold); font-weight: 700; font-size: .72rem; letter-spacing: .04em; }
 .side-nav { padding: 6px 12px 12px; flex: 1; }
+.side-group.fold { cursor: pointer; display: flex; align-items: center; justify-content: space-between; user-select: none; }
+.side-group.fold::after { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform .15s; margin-right: 4px; }
+.side-group.fold.open::after { transform: rotate(45deg); }
+.side-group.fold .dot { margin-left: 8px; margin-right: auto; background: var(--gold); width: 8px; height: 8px; border-radius: 50%; display: none; }
+.side-group.fold:not(.open) .dot.on { display: inline-block; }
+.side-items.shut { display: none; }
 .side-group { margin: 14px 8px 6px; font-size: .7rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: #6f7ca0; }
 .side-nav a { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; color: #c4cee8; text-decoration: none; font-weight: 600; margin-bottom: 2px; position: relative; }
 .side-nav a:hover { background: rgba(255,255,255,.07); color: #fff; }

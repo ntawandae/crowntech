@@ -45,25 +45,31 @@
     </form>
     {% endif %}
 
-    <!-- Cash Summary -->
+    <!-- Headline numbers -->
     <div class="kpis">
-        <div class="kpi kpi-blue"><small>Opening balance</small><strong>${{ "%.2f"|format(opening_balance) }}</strong></div>
-        <div class="kpi kpi-green"><small>Total sales</small><strong>${{ "%.2f"|format(total_sales) }}</strong></div>
-        <div class="kpi kpi-teal"><small>Extra income</small><strong>${{ "%.2f"|format(total_income) }}</strong></div>
-        <div class="kpi kpi-red"><small>Expenses</small><strong>${{ "%.2f"|format(total_expenses) }}</strong></div>
-        <div class="kpi kpi-violet {{ 'neg' if total_profit < 0 }}"><small>Profit on sales</small><strong>${{ "%.2f"|format(total_profit) }}</strong></div>
-        <div class="kpi kpi-gold {{ 'neg' if net_cash_flow < 0 }}"><small>Net cash flow</small><strong>${{ "%.2f"|format(net_cash_flow) }}</strong></div>
-        <div class="kpi kpi-blue {{ 'neg' if closing_balance < 0 }}"><small>Closing balance</small><strong>${{ "%.2f"|format(closing_balance) }}</strong></div>
+        <div class="kpi kpi-green"><small>Sales</small><strong>${{ "%.0f"|format(total_sales) }}</strong></div>
+        <div class="kpi kpi-violet {{ 'neg' if net_profit < 0 }}"><small>Profit</small><strong>${{ "%.0f"|format(net_profit) }}</strong></div>
+        <div class="kpi kpi-red"><small>Spent</small><strong>${{ "%.0f"|format(total_expenses) }}</strong></div>
+        <div class="kpi kpi-blue {{ 'neg' if closing_balance < 0 }}"><small>Cash at end</small><strong>${{ "%.0f"|format(closing_balance) }}</strong></div>
     </div>
-    {% if fin is defined %}
-    <div class="kpis">
-        <div class="kpi kpi-gold"><small>Restock (stock bought)</small><strong>${{ "%.2f"|format(fin.restock_cash) }}</strong></div>
-        <div class="kpi kpi-red"><small>Running costs</small><strong>${{ "%.2f"|format(fin.operating_expenses) }}</strong></div>
-        <div class="kpi kpi-green {{ 'neg' if net_profit < 0 }}"><small>Net profit</small><strong>${{ "%.2f"|format(net_profit) }}</strong></div>
+
+    {% if fin is defined and total_sales > 0 %}
+    {% set cost_pct = (fin.cogs / total_sales * 100)|round|int %}
+    {% set run_pct = ((fin.operating_expenses + fin.stock_loss - fin.other_income) / total_sales * 100)|round|int %}
+    {% set prof_pct = (net_profit / total_sales * 100)|round|int %}
+    <div class="card" style="padding:16px 18px;margin-bottom:18px">
+        <div class="muted small">Where each $100 of sales went</div>
+        <div style="display:flex;height:24px;border-radius:8px;overflow:hidden;margin-top:6px;background:#eef1f8" role="img" aria-label="Cost of goods {{ cost_pct }}%, running costs {{ run_pct }}%, profit {{ prof_pct }}%">
+            <div style="width:{{ [cost_pct,100]|min }}%;background:#8d99ba" title="Cost of goods"></div>
+            {% if run_pct > 0 %}<div style="width:{{ [run_pct, 100 - [cost_pct,100]|min]|min }}%;background:#e0524a" title="Running costs"></div>{% endif %}
+            {% if prof_pct > 0 %}<div style="flex:1;background:#17794a" title="Profit"></div>{% endif %}
+        </div>
+        <div class="small" style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px">
+            <span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#8d99ba"></i> Goods ${{ cost_pct }}</span>
+            <span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#e0524a"></i> Running costs ${{ run_pct }}</span>
+            <span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#17794a"></i> {{ 'Profit' if prof_pct >= 0 else 'Loss' }} ${{ prof_pct|abs }}</span>
+        </div>
     </div>
-    <p class="muted small">Net profit = profit on sales + other income &minus; running costs &minus; stock lost. Stock bought and owner money move cash but are not profit or cost.
-      {% if fin.unsorted_count %}<strong>{{ fin.unsorted_count }} expense(s) are not sorted into categories yet</strong> and are counted as running costs until they are.{% endif %}
-      {% if can('reports.view') %}<a href="{{ url_for('finance.overview') }}">Full profit and loss</a>{% endif %}</p>
     {% endif %}
 
     <!-- Charts -->
@@ -76,7 +82,34 @@
             <div class="card-header">{{ {'monthly': 'Daily ', 'quarterly': 'Monthly ', 'yearly': 'Monthly '}.get(range_type, '') }}Net profit</div>
             <div class="card-body"><div class="chart-box"><canvas id="profitChart"></canvas></div></div>
         </div>
+        {% if fin is defined and fin.opex_rows %}
+        <div class="card chart-card">
+            <div class="card-header">Running costs by type</div>
+            <div class="card-body"><div class="chart-box"><canvas id="costChart"></canvas></div></div>
+        </div>
+        {% endif %}
     </div>
+
+    <details class="card" style="margin-bottom:18px">
+        <summary class="card-header" style="cursor:pointer">More numbers</summary>
+        <div class="card-body">
+            <div class="kpis">
+                <div class="kpi kpi-blue"><small>Opening cash</small><strong>${{ "%.2f"|format(opening_balance) }}</strong></div>
+                <div class="kpi kpi-teal"><small>Extra income</small><strong>${{ "%.2f"|format(total_income) }}</strong></div>
+                <div class="kpi kpi-violet"><small>Profit on sales</small><strong>${{ "%.2f"|format(total_profit) }}</strong></div>
+                <div class="kpi kpi-gold {{ 'neg' if net_cash_flow < 0 }}"><small>Net cash flow</small><strong>${{ "%.2f"|format(net_cash_flow) }}</strong></div>
+                {% if fin is defined %}
+                <div class="kpi kpi-gold"><small>Stock bought</small><strong>${{ "%.2f"|format(fin.restock_cash) }}</strong></div>
+                <div class="kpi kpi-red"><small>Running costs</small><strong>${{ "%.2f"|format(fin.operating_expenses) }}</strong></div>
+                {% endif %}
+            </div>
+            {% if fin is defined %}
+            <p class="muted small">Profit = profit on sales + other income &minus; running costs &minus; stock lost. Stock bought and owner money move cash but are not profit or cost.
+              {% if fin.unsorted_count %}<strong>{{ fin.unsorted_count }} expense(s) are not sorted yet</strong> and count as running costs until they are.{% endif %}
+              {% if can('reports.view') %}<a href="{{ url_for('finance.overview') }}">Full profit and loss</a>{% endif %}</p>
+            {% endif %}
+        </div>
+    </details>
 
     {% if breakdown %}
     <div class="card mb-4">
@@ -696,6 +729,18 @@ document.addEventListener('DOMContentLoaded', function() {
             }
         });
     }
+
+    {% if fin is defined and fin.opex_rows %}
+    new Chart(document.getElementById('costChart'), {
+        type: 'doughnut',
+        data: { labels: {{ fin.opex_rows|map('first')|map('expense_label')|list|tojson }},
+                datasets: [{ data: {{ fin.opex_rows|map('last')|list|tojson }},
+                             backgroundColor: ['#2f5bea','#e0524a','#f2b01e','#0e9a8c','#8b5cf6','#8d99ba','#17794a','#d9468f'] }] },
+        options: { responsive: true, maintainAspectRatio: false, cutout: '62%',
+                   plugins: { legend: { position: 'bottom', labels: { usePointStyle: true, font: { size: 12 } } },
+                              tooltip: { callbacks: { label: c => ' ' + c.label + ': $' + Number(c.parsed).toFixed(2) } } } }
+    });
+    {% endif %}
 
     // Net Profit Line Chart
     const profitData = salesData.map((s, i) => (s + incomeData[i]) - expensesData[i]);
