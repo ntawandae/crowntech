@@ -610,5 +610,5 @@ class CashUp(db.Model):
 
     @property
     def closing_float(self):
-        """Cash that stays in the drawer for the next period."""
-        return round(float(self.counted or 0) - float(self.handed_over or 0), 2)
+        """Cash that should still be with the cashier after the handover (carried into the next period)."""
+        return round(float(self.expected or 0) - float(self.handed_over or 0), 2)

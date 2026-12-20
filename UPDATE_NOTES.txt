@@ -74,3 +74,19 @@ UPDATE 9: SIMPLER MONEY PAGES, TIDIER MENU, GRAPHICAL DASHBOARD
   The line-by-line tables are still there, folded under their headings.
 - Admin dashboard: four headline tiles (Sales, Profit, Spent, Cash at end), the same "where each $100 went" bar,
   and a new doughnut chart of running costs by type. The other figures moved under "More numbers".
+
+
+=====================================================================
+UPDATE 10: CHANGES AFTER TESTING UPDATE 9
+=====================================================================
+- Removed the "where each $100 went" bar from both pages.
+- Admin dashboard tiles are back to the old set (opening balance, sales, extra income, expenses, profit,
+  net cash flow, closing balance, then stock bought / running costs / net profit). The running-costs doughnut stays.
+- Finance now lands on the Point of sale; it is the first menu group and the first button in the bottom bar.
+- Menu: opening a group closes the others. The group stays open until you open another one.
+- "Close my till" is gone. Cash handover is now entered when clocking out (My work & pay > Clock out).
+  Leave it empty if there is nothing to hand over.
+  Finance/admin: Money > Cash handovers shows what each person should still be holding (their own sales,
+  extra income and expenses since their last handover) and confirms the amount actually received.
+- "This is my own customer (claim commission)" tick now sits just above the Complete sale buttons.
+- Tighter spacing on cards, tiles, tables and menu.

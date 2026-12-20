@@ -1,11 +1,11 @@
 """
-Till close ("cash-up") for each cashier's own drawer.
+Cash handover at clock-out.
 
-    expected cash = cash left at the last close + cash sales + extra income - expenses     (all entered by that person)
+    should hold = cash still with them at the last handover + cash sales + extra income - expenses   (all entered by that person)
 
-The cashier counts the drawer first and only then sees the expected figure (a "blind" count), so the count
-can't be bent to fit. The difference is stored as the variance. Cash handed to finance/admin is recorded by
-the cashier and confirmed by the receiver; what stays in the drawer opens the next period.
+When a cashier clocks out they may enter the cash they hand over. Finance (or admin) confirms what they actually
+received. The handover is compared with what the records say that person should be holding, and what remains is
+carried into the next handover.
 
 Online orders are not part of a drawer: they are recorded under the internal system account.
 The top half is plain Python (tested); the database part is below.
@@ -33,15 +33,6 @@ def variance_label(variance):
     return f"Over by {v:.2f}" if v > 0 else f"Short by {abs(v):.2f}"
 
 
-def handover_problem(counted, handed_over):
-    """Why a handover amount can't be accepted (None if it is fine)."""
-    if handed_over is None or handed_over < 0:
-        return "Enter the amount handed over (zero if none)."
-    if r2(handed_over) > r2(counted) + TOLERANCE:
-        return "You can't hand over more than you counted."
-    return None
-
-
 def receipt_difference(handed_over, received):
     return r2(float(received or 0) - float(handed_over or 0))
 
@@ -59,13 +50,13 @@ def last_close(user_id):
 
 
 def period_for(user_id, now=None):
-    """(since, opening_float) for this user's next close."""
+    """(since, carried) for this user's next handover."""
     from ..utils.timeutil import day_range, zim_now
     now = now or zim_now()
     prev = last_close(user_id)
     if prev is not None:
         return prev.until, prev.closing_float
-    return day_range(now)[0], 0.0            # first ever close: count from this morning
+    return day_range(now)[0], 0.0            # first ever handover: count from this morning
 
 
 def period_totals(user_id, since, until):
@@ -74,6 +65,7 @@ def period_totals(user_id, since, until):
 
     from .. import db
     from ..models import Expense, ExtraIncome, Sale
+
     def total(col, user_col, ts_col):
         return float(db.session.query(func.coalesce(func.sum(col), 0.0))
                      .filter(user_col == user_id, ts_col > since, ts_col <= until).scalar() or 0.0)
@@ -84,56 +76,44 @@ def period_totals(user_id, since, until):
     }
 
 
-def close_till(user, counted, note=None):
-    """Record a close. Returns the saved CashUp. Raises CashUpError for a bad amount or a double click."""
+def should_hold(user_id, now=None):
+    """What the records say this person is holding right now."""
+    from ..utils.timeutil import zim_now
+    now = now or zim_now()
+    since, carried = period_for(user_id, now)
+    t = period_totals(user_id, since, now)
+    return expected_cash(carried, t["cash_sales"], t["extra_income"], t["expenses"]), since, carried, t
+
+
+def hand_over(user, amount, note=None):
+    """Record the cash a person hands over when clocking out. Returns the saved row (None if nothing entered)."""
     from .. import db
     from ..models import CashUp
     from ..utils.timeutil import zim_now
 
+    if amount is None or str(amount).strip() == "":
+        return None
     try:
-        counted = r2(counted)
+        amount = r2(str(amount).replace(",", ""))
     except (TypeError, ValueError):
-        raise CashUpError("Enter the cash you counted as a number.")
-    if counted < 0:
-        raise CashUpError("The counted cash can't be negative.")
+        raise CashUpError("Enter the cash handover as a number, or leave it empty.")
+    if amount < 0:
+        raise CashUpError("The handover can't be negative.")
     now = zim_now()
-    prev = last_close(user.id)
-    if prev is not None and (now - prev.until).total_seconds() < 20:
-        raise CashUpError("That close was just saved. Check the history below.")
-    since, opening = period_for(user.id, now)
-    t = period_totals(user.id, since, now)
-    exp = expected_cash(opening, t["cash_sales"], t["extra_income"], t["expenses"])
-    row = CashUp(user_id=user.id, since=since, until=now, opening_float=r2(opening), cash_sales=t["cash_sales"],
-                 extra_income=t["extra_income"], expenses=t["expenses"], expected=exp, counted=counted,
-                 variance=variance_of(counted, exp), note=(note or "").strip()[:255] or None)
+    exp, since, carried, t = should_hold(user.id, now)
+    row = CashUp(user_id=user.id, since=since, until=now, opening_float=r2(carried), cash_sales=t["cash_sales"],
+                 extra_income=t["extra_income"], expenses=t["expenses"], expected=exp, counted=amount, variance=0.0,
+                 handed_over=amount, handed_at=now, note=(note or "").strip()[:255] or None)
     db.session.add(row)
     db.session.commit()
     return row
-
-
-def record_handover(row, user, amount):
-    from .. import db
-    from ..utils.timeutil import zim_now
-    if row.user_id != user.id:
-        raise CashUpError("That close belongs to someone else.")
-    if row.received_at is not None:
-        raise CashUpError("This handover was already confirmed and can't be changed.")
-    try:
-        amount = r2(amount)
-    except (TypeError, ValueError):
-        raise CashUpError("Enter the amount as a number.")
-    problem = handover_problem(row.counted, amount)
-    if problem:
-        raise CashUpError(problem)
-    row.handed_over, row.handed_at = amount, zim_now()
-    db.session.commit()
 
 
 def confirm_handover(row, receiver, received, note=None):
     from .. import db
     from ..utils.timeutil import zim_now
     if row.handed_over is None:
-        raise CashUpError("The cashier hasn't recorded a handover for this close.")
+        raise CashUpError("No handover was recorded for this entry.")
     if row.received_at is not None:
         raise CashUpError("Already confirmed.")
     if row.user_id == receiver.id:
@@ -149,31 +129,15 @@ def confirm_handover(row, receiver, received, note=None):
     db.session.commit()
 
 
-def review_summary(days=30):
-    """Per cashier: closes, shortages/overs, and what has happened since their last close."""
-    from datetime import timedelta
-
-    from .. import db
-    from ..models import CashUp, User
-    from ..utils.timeutil import zim_now
-    now = zim_now()
-    start = now - timedelta(days=days)
+def review_summary():
+    """Per cashier: what they should be holding now, and their last handover."""
+    from ..models import User
     out = []
-    users = User.query.filter(User.role.in_(("cashier", "finance"))).order_by(User.full_name).all()
-    for u in users:
+    for u in User.query.filter(User.role.in_(("cashier", "finance"))).order_by(User.full_name).all():
         if u.is_disabled:
             continue
-        rows = CashUp.query.filter(CashUp.user_id == u.id, CashUp.until >= start).all()
+        exp, since, carried, t = should_hold(u.id)
         prev = last_close(u.id)
-        since = prev.until if prev else None
-        open_t = period_totals(u.id, since, now) if since else None
-        out.append({
-            "user": u, "closes": len(rows),
-            "short": r2(sum(-r.variance for r in rows if r.variance < -TOLERANCE)),
-            "over": r2(sum(r.variance for r in rows if r.variance > TOLERANCE)),
-            "short_days": sum(1 for r in rows if r.variance < -TOLERANCE),
-            "last_close": prev.until if prev else None,
-            "since_last": None if open_t is None else r2(open_t["cash_sales"] + open_t["extra_income"] - open_t["expenses"]),
-            "never_closed": prev is None,
-        })
+        out.append({"user": u, "holding": exp, "last_handover": prev.until if prev else None,
+                    "last_amount": prev.handed_over if prev else None})
     return out

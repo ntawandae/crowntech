@@ -10,27 +10,26 @@ ROLE_PERMISSIONS = next(ast.literal_eval(n.value) for n in _tree.body
                         if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "ROLE_PERMISSIONS")
 
 
-def test_expected_and_variance():
+def test_should_hold():
     assert c.expected_cash(50, 300, 10, 40) == 320.0
     assert c.expected_cash(None, 0, 0, 0) == 0.0
-    assert c.variance_of(315, 320) == -5.0
-    assert c.variance_of(320, 320) == 0.0
 
 
-def test_labels():
-    assert c.variance_label(0) == "Matches"
-    assert c.variance_label(0.001) == "Matches"
-    assert c.variance_label(-5) == "Short by 5.00"
-    assert c.variance_label(2.5) == "Over by 2.50"
-
-
-def test_handover_rules():
-    assert c.handover_problem(100, 100) is None
-    assert c.handover_problem(100, 0) is None
-    assert c.handover_problem(100, 100.01)
-    assert c.handover_problem(100, -1)
-    assert c.handover_problem(100, None)
+def test_receipt_difference():
     assert c.receipt_difference(100, 95) == -5.0
+    assert c.receipt_difference(100, 100) == 0.0
+
+
+def test_handover_is_taken_at_clock_out_not_on_a_close_page():
+    root = ROOT / "app"
+    assert "cashup" not in (root / "views" / "cashier.py").read_text()
+    assert 'name="handover"' in (root / "templates" / "hr_me.html").read_text()
+    assert "cashup.hand_over" in (root / "views" / "hr.py").read_text()
+
+
+def test_carry_over_is_what_should_still_be_held():
+    src = (ROOT / "app" / "models.py").read_text()
+    assert "float(self.expected or 0) - float(self.handed_over or 0)" in src
 
 
 def test_permissions():

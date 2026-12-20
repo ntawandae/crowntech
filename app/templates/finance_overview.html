@@ -27,11 +27,6 @@
 </div>
 {% endif %}
 
-{% set sales = r.revenue %}
-{% set cost_pct = ((r.cogs / sales * 100) if sales > 0 else 0)|round|int %}
-{% set run_pct = (((r.operating_expenses + r.stock_loss - r.other_income) / sales * 100) if sales > 0 else 0)|round|int %}
-{% set prof_pct = (r.net_profit / sales * 100)|round|int if sales > 0 else 0 %}
-
 <div class="card" style="padding:20px;margin-bottom:18px">
   {% if r.net_profit >= 0 %}
     <div class="muted small">In this period the business made</div>
@@ -42,20 +37,6 @@
   {% endif %}
   <div class="muted small" style="margin-top:4px">from {{ r.revenue|money }} of sales</div>
 
-  {% if sales > 0 %}
-  <div style="margin-top:16px" class="muted small">Where each $100 of sales went</div>
-  <div style="display:flex;height:26px;border-radius:8px;overflow:hidden;margin-top:6px;background:#eef1f8" role="img"
-       aria-label="Cost of goods {{ cost_pct }}%, running costs {{ run_pct }}%, profit {{ prof_pct }}%">
-    <div style="width:{{ [cost_pct,100]|min }}%;background:#8d99ba" title="Cost of goods"></div>
-    {% if run_pct > 0 %}<div style="width:{{ [run_pct, 100 - [cost_pct,100]|min]|min }}%;background:#e0524a" title="Running costs"></div>{% endif %}
-    {% if prof_pct > 0 %}<div style="flex:1;background:#17794a" title="Profit"></div>{% endif %}
-  </div>
-  <div class="small" style="display:flex;gap:16px;flex-wrap:wrap;margin-top:8px">
-    <span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#8d99ba"></i> Cost of goods ${{ cost_pct }}</span>
-    <span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#e0524a"></i> Running costs ${{ run_pct }}</span>
-    <span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:#17794a"></i> Profit ${{ prof_pct }}</span>
-  </div>
-  {% endif %}
 </div>
 
 <div class="kpis">

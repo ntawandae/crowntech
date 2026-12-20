@@ -67,9 +67,26 @@ def me():
 @hr_bp.route("/clock", methods=["POST"])
 @cashier_only
 def clock():
+    from ..services import cashup
     try:
-        (hr.clock_in if request.form.get("action") == "in" else hr.clock_out)(current_user)
-        flash("Done.", "success")
+        if request.form.get("action") == "in":
+            hr.clock_in(current_user)
+            flash("Clocked in.", "success")
+        else:
+            raw = request.form.get("handover")
+            row = None
+            if raw is not None and raw.strip() != "":
+                try:
+                    float(raw.replace(",", ""))          # check before clocking out, so a typo doesn't half-save
+                except ValueError:
+                    raise hr.HRError("Enter the cash handover as a number, or leave it empty.")
+            hr.clock_out(current_user)
+            try:
+                row = cashup.hand_over(current_user, raw)
+            except cashup.CashUpError as exc:
+                raise hr.HRError(str(exc))
+            flash("Clocked out. Handover of $%.2f recorded, waiting for finance to confirm." % row.handed_over
+                  if row else "Clocked out.", "success")
     except hr.HRError as exc:
         flash(str(exc), "danger")
     return redirect(url_for("hr.me"))

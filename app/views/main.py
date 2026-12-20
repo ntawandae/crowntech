@@ -11,5 +11,5 @@ def index():
         elif current_user.role == 'cashier':
             return redirect(url_for('cashier.cashier_dashboard'))
         elif current_user.role == 'finance':
-            return redirect(url_for('finance.overview'))
+            return redirect(url_for('cashier.cashier_dashboard'))
     return redirect(url_for('auth.login'))

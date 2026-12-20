@@ -210,9 +210,9 @@ def cashups():
     rows = q.order_by(CashUp.until.desc(), CashUp.id.desc()).limit(100).all()
     pending = CashUp.query.filter(CashUp.handed_over.isnot(None), CashUp.received_at.is_(None)).count()
     staff = User.query.filter(User.role.in_(("cashier", "finance"))).order_by(User.full_name).all()
-    return render_template("finance_cashups.html", rows=rows, summary=cashup_svc.review_summary(30), pending=pending,
+    return render_template("finance_cashups.html", rows=rows, summary=cashup_svc.review_summary(), pending=pending,
                            staff=staff, uid=uid, only_pending=bool(request.args.get("pending")),
-                           label=cashup_svc.variance_label, diff=cashup_svc.receipt_difference)
+                           diff=cashup_svc.receipt_difference)
 
 
 @finance_bp.route("/cash-ups/<int:cashup_id>/confirm", methods=["POST"])

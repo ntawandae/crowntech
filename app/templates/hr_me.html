@@ -11,7 +11,13 @@
   {% if not can_clock %}<p class="muted">The shop is closed on Sundays.</p>
   {% elif rec and rec.clock_in %}
     <p>Clocked in at <b>{{ rec.clock_in.strftime('%H:%M') }}</b>{% if rec.status == 'late' %} <span class="badge badge-warn">Late</span>{% endif %}{% if rec.clock_out %}, out at <b>{{ rec.clock_out.strftime('%H:%M') }}</b>{% endif %}.</p>
-    {% if not rec.clock_out %}<form method="POST" action="{{ url_for('hr.clock') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="out"><button class="btn btn-secondary btn-sm">Clock out</button></form>{% endif %}
+    {% if not rec.clock_out %}
+    <form method="POST" action="{{ url_for('hr.clock') }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+      <input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="out">
+      <label style="margin:0">Cash handed over (leave empty if none)
+        <input type="text" inputmode="decimal" name="handover" placeholder="0.00" style="max-width:180px;margin:4px 0 0"></label>
+      <button class="btn btn-secondary btn-sm">Clock out</button>
+    </form>{% endif %}
   {% else %}
     <form method="POST" action="{{ url_for('hr.clock') }}"><input type="hidden" name="_csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="in"><button class="btn btn-primary">Clock in</button></form>
   {% endif %}

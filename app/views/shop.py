@@ -700,7 +700,7 @@ def home_for(user):
     if user.role == "cashier":
         return url_for("cashier.cashier_dashboard")
     if user.role == "finance":
-        return url_for("finance.overview")
+        return url_for("cashier.cashier_dashboard")
     return url_for("shop.account")
 
 

@@ -369,3 +369,22 @@ table.pos-table, table.inv-table { table-layout: fixed; width: 100%; }
 .plist-head .sorted-asc::after { content: " \2191"; } .plist-head .sorted-desc::after { content: " \2193"; }
 /* closed slide-out menu must not cast a shadow onto the page */
 @media (max-width: 960px) { body:not(.nav-open) .sidebar { box-shadow: none; } }
+
+/* ---- compact views ---- */
+.app-main { padding: 16px 22px 40px; }
+.page-head { margin-bottom: 12px; gap: 10px; }
+.page-head h1 { font-size: 1.35rem; }
+.page-head p { margin-top: 2px; font-size: .9rem; }
+.kpis { gap: 10px; margin-bottom: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.kpi { padding: 10px 14px; border-top-width: 3px; }
+.kpi small { font-size: .7rem; }
+.kpi strong { font-size: 1.25rem; margin-top: 2px; }
+.app-main .card, .panel { margin-bottom: 12px; }
+.app-main .card-header, .panel-title { padding: 9px 14px; font-size: .95rem; }
+.app-main .card-body, .panel-body { padding: 12px 14px; }
+.table th, .table td { padding: 7px 10px; }
+.table { font-size: .9rem; }
+.table-responsive, .table-wrap { margin-bottom: 12px; }
+.side-nav a { padding: 8px 12px; margin-bottom: 1px; }
+.side-group { margin: 10px 8px 4px; }
+@media (max-width: 860px) { .app-main { padding: 12px 10px 90px; } }

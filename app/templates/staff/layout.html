@@ -41,7 +41,7 @@
 {% endmacro %}
 
 <aside class="sidebar" id="sidebar" aria-label="Main navigation">
-  <a class="side-brand" href="{{ url_for('admin.admin_dashboard') if nav_admin else (url_for('finance.overview') if nav_fin else url_for('cashier.cashier_dashboard')) }}">
+  <a class="side-brand" href="{{ url_for('admin.admin_dashboard') if nav_admin else url_for('cashier.cashier_dashboard') }}">
     <img src="{{ url_for('static', filename='images/cth_mark.png') }}" alt="">
     <span><strong>{{ biz.name }}</strong><small>{{ 'ADMIN' if nav_admin else ('FINANCE / HR' if nav_fin else 'CASHIER') }}</small></span>
   </a>
@@ -64,7 +64,7 @@
     {{ item(url_for('admin.admin_dashboard', view='expenses'), 'wallet', 'Record expense', nav_ep == 'admin.admin_dashboard' and nav_view == 'expenses') }}
     {{ item(url_for('finance.expenses'), 'clip', 'Sort expenses', nav_ep in ('finance.expenses', 'finance.owner_money')) }}
     {{ item(url_for('finance.stock_value'), 'box', 'Stock value', nav_ep == 'finance.stock_value') }}
-    {{ item(url_for('finance.cashups'), 'till', 'Cash-ups', nav_ep.startswith('finance.cashup')) }}
+    {{ item(url_for('finance.cashups'), 'till', 'Cash handovers', nav_ep.startswith('finance.cashup')) }}
     {{ item(url_for('admin.users'), 'users', 'Users', nav_ep == 'admin.users') }}
     <div class="side-group">Staff pay</div>
     {{ item(url_for('claims.review'), 'receipt', 'Commission claims', nav_ep.startswith('claims.'), staff_pending_claims) }}
@@ -75,6 +75,11 @@
     {{ item(url_for('hr.settings'), 'users', 'Pay settings', nav_ep.startswith('hr.settings') or nav_ep.startswith('hr.holiday')) }}
     {{ item(url_for('admin.email_setup'), 'inbox', 'Email setup', nav_ep == 'admin.email_setup') }}
   {% elif nav_fin %}
+    <div class="side-group">Selling</div>
+    {{ item(url_for('cashier.cashier_dashboard'), 'till', 'Point of sale', nav_ep == 'cashier.cashier_dashboard') }}
+    {{ item(url_for('cashier.inventory'), 'clip', 'Inventory', nav_ep == 'cashier.inventory') }}
+    {{ item(url_for('cashier.quotations'), 'file', 'Quotations', nav_ep in ('cashier.quotations', 'cashier.edit_quotation')) }}
+    {{ item(url_for('staff_orders.order_list'), 'bag', 'Online orders', nav_ep.startswith('staff_orders.'), staff_pending_orders) }}
     <div class="side-group">Money</div>
     {{ item(url_for('finance.overview'), 'chart', 'Profit &amp; loss', nav_ep == 'finance.overview') }}
     {{ item(url_for('admin.view_sales'), 'receipt', 'Sales records', nav_ep == 'admin.view_sales') }}
@@ -83,13 +88,7 @@
     {{ item(url_for('finance.stock_value'), 'box', 'Stock value', nav_ep == 'finance.stock_value') }}
     {{ item(url_for('finance.stock_take'), 'clip', 'Stock take', nav_ep == 'finance.stock_take') }}
     {{ item(url_for('admin.stock_audit'), 'clip', 'Stock audit', nav_ep == 'admin.stock_audit') }}
-    {{ item(url_for('finance.cashups'), 'till', 'Cash-ups', nav_ep.startswith('finance.cashup')) }}
-    <div class="side-group">Till</div>
-    {{ item(url_for('cashier.cashier_dashboard'), 'till', 'Point of sale', nav_ep == 'cashier.cashier_dashboard') }}
-    {{ item(url_for('cashier.inventory'), 'clip', 'Inventory', nav_ep == 'cashier.inventory') }}
-    {{ item(url_for('cashier.cashup'), 'till', 'Close my till', nav_ep.startswith('cashier.cashup')) }}
-    {{ item(url_for('cashier.quotations'), 'file', 'Quotations', nav_ep in ('cashier.quotations', 'cashier.edit_quotation')) }}
-    {{ item(url_for('staff_orders.order_list'), 'bag', 'Online orders', nav_ep.startswith('staff_orders.'), staff_pending_orders) }}
+    {{ item(url_for('finance.cashups'), 'till', 'Cash handovers', nav_ep.startswith('finance.cashup')) }}
     <div class="side-group">Staff pay</div>
     {{ item(url_for('claims.review'), 'receipt', 'Commission claims', nav_ep.startswith('claims.') and nav_ep != 'claims.mine', staff_pending_claims) }}
     {{ item(url_for('hr.review'), 'inbox', 'Content review', nav_ep == 'hr.review', staff_pending_content) }}
@@ -109,7 +108,6 @@
     {{ item(url_for('staff_orders.order_list'), 'bag', 'Online orders', nav_ep.startswith('staff_orders.'), staff_pending_orders) }}
     <div class="side-group">Records</div>
     {{ item(url_for('cashier.daily_report'), 'chart', 'Daily report', nav_ep == 'cashier.daily_report') }}
-    {{ item(url_for('cashier.cashup'), 'till', 'Close till', nav_ep.startswith('cashier.cashup')) }}
     {{ item(url_for('cashier.my_requests'), 'inbox', 'My requests', nav_ep == 'cashier.my_requests') }}
     {{ item(url_for('claims.mine'), 'wallet', 'My claims', nav_ep.startswith('claims.')) }}
     {{ item(url_for('hr.me'), 'user', 'My work & pay', nav_ep == 'hr.me') }}
@@ -153,8 +151,8 @@
   <a href="{{ url_for('staff_orders.order_list') }}" class="{{ 'active' if nav_ep.startswith('staff_orders.') }}"><svg class="i"><use href="#i-bag"/></svg>Orders{% if staff_pending_orders %}<span class="count">{{ staff_pending_orders }}</span>{% endif %}</a>
   <a href="{{ url_for('admin.admin_dashboard', view='products') }}" class="{{ 'active' if nav_ep == 'admin.admin_dashboard' and nav_view == 'products' }}"><svg class="i"><use href="#i-box"/></svg>Products</a>
 {% elif nav_fin %}
-  <a href="{{ url_for('finance.overview') }}" class="{{ 'active' if nav_ep == 'finance.overview' }}"><svg class="i"><use href="#i-chart"/></svg>Money</a>
   <a href="{{ url_for('cashier.cashier_dashboard') }}" class="{{ 'active' if nav_ep == 'cashier.cashier_dashboard' }}"><svg class="i"><use href="#i-till"/></svg>Till</a>
+  <a href="{{ url_for('finance.overview') }}" class="{{ 'active' if nav_ep == 'finance.overview' }}"><svg class="i"><use href="#i-chart"/></svg>Money</a>
   <a href="{{ url_for('cashier.quotations') }}" class="{{ 'active' if nav_ep in ('cashier.quotations', 'cashier.edit_quotation') }}"><svg class="i"><use href="#i-file"/></svg>Quotes</a>
   <a href="{{ url_for('staff_orders.order_list') }}" class="{{ 'active' if nav_ep.startswith('staff_orders.') }}"><svg class="i"><use href="#i-bag"/></svg>Orders{% if staff_pending_orders %}<span class="count">{{ staff_pending_orders }}</span>{% endif %}</a>
 {% else %}
@@ -167,21 +165,23 @@
 </nav>
 <button type="button" class="to-top" id="toTop" aria-label="Back to top"><svg class="i"><use href="#i-up"/></svg></button>
 <script>
-  /* sidebar groups fold away; the group you are in (or one with pending items) stays open */
+  /* sidebar: one group open at a time. It stays open until you open another (your choice is remembered). */
   (function () {
     var nav = document.querySelector('.side-nav'); if (!nav) return;
-    var heads = Array.prototype.slice.call(nav.querySelectorAll('.side-group'));
-    heads.forEach(function (h, idx) {
+    var KEY = 'cth-nav-open', groups = [];
+    Array.prototype.slice.call(nav.querySelectorAll('.side-group')).forEach(function (h, i) {
       var box = document.createElement('div'); box.className = 'side-items';
       var n = h.nextSibling; while (n && !(n.nodeType === 1 && n.classList.contains('side-group'))) { var nx = n.nextSibling; box.appendChild(n); n = nx; }
       h.parentNode.insertBefore(box, n);
-      var busy = box.querySelector('.count');
-      var dot = document.createElement('span'); dot.className = 'dot' + (busy ? ' on' : ''); h.appendChild(dot);
-      h.classList.add('fold');
-      var open = !!box.querySelector('a.active') || idx === 0;
-      h.classList.toggle('open', open); box.classList.toggle('shut', !open);
-      h.addEventListener('click', function () { var o = h.classList.toggle('open'); box.classList.toggle('shut', !o); });
+      var dot = document.createElement('span'); dot.className = 'dot' + (box.querySelector('.count') ? ' on' : ''); h.appendChild(dot);
+      h.classList.add('fold'); h.dataset.i = i; groups.push({ h: h, box: box });
     });
+    function show(i) { groups.forEach(function (g, k) { g.h.classList.toggle('open', k === i); g.box.classList.toggle('shut', k !== i); }); try { sessionStorage.setItem(KEY, i); } catch (e) {} }
+    var start = -1; groups.forEach(function (g, k) { if (start < 0 && g.box.querySelector('a.active')) start = k; });
+    if (start < 0) { try { start = parseInt(sessionStorage.getItem(KEY), 10); } catch (e) {} }
+    if (!(start >= 0 && start < groups.length)) start = 0;
+    show(start);
+    groups.forEach(function (g, k) { g.h.addEventListener('click', function () { show(k); }); });
   })();
 </script>
 <script>
